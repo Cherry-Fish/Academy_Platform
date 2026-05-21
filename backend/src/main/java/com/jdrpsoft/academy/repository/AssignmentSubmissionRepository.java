@@ -18,7 +18,8 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
            "WHERE s.student = :student ORDER BY s.submittedAt DESC")
     List<AssignmentSubmissionEntity> findByStudentWithDetails(@Param("student") UserEntity student);
 
-    Optional<AssignmentSubmissionEntity> findByStudentAndAssignment(UserEntity student, AssignmentEntity assignment);
+    @Query("SELECT s FROM AssignmentSubmissionEntity s WHERE s.student = :student AND s.assignment = :assignment ORDER BY s.submittedAt DESC LIMIT 1")
+    Optional<AssignmentSubmissionEntity> findByStudentAndAssignment(@Param("student") UserEntity student, @Param("assignment") AssignmentEntity assignment);
 
     @Query("SELECT s FROM AssignmentSubmissionEntity s JOIN FETCH s.student " +
            "WHERE s.assignment = :assignment ORDER BY s.submittedAt DESC")
