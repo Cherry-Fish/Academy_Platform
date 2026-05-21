@@ -1,5 +1,10 @@
 package com.jdrpsoft.academy.service;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -8,9 +13,12 @@ import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.jdrpsoft.academy.entity.AssignmentEntity;
 import com.jdrpsoft.academy.entity.AssignmentSubmissionEntity;
@@ -34,6 +42,9 @@ import com.jdrpsoft.academy.repository.VideoProgressRepository;
 public class LearningContentService {
 
     private static final DateTimeFormatter DT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+
+    @Value("${video.upload.dir:/opt/academy/uploads/videos}")
+    private String uploadDir;
 
     private final VideoLectureRepository videoLectureRepository;
     private final VideoProgressRepository videoProgressRepository;
@@ -179,6 +190,49 @@ public class LearningContentService {
         return toVideoMap(video);
     }
 
+    public Map<String, Object> updateVideo(String videoId, Map<String, Object> payload) {
+        Long id = parseId(videoId);
+        if (id == null) return null;
+        VideoLectureEntity video = videoLectureRepository.findById(id).orElse(null);
+        if (video == null) return null;
+
+        if (payload.containsKey("courseId") || payload.containsKey("courseName")) {
+            CourseEntity course = findOrCreateCourse(str(payload, "courseId"), str(payload, "courseName"));
+            video.setCourse(course);
+        }
+        if (payload.containsKey("title")) video.setTitle(str(payload, "title", video.getTitle()));
+        if (payload.containsKey("description")) video.setDescription(str(payload, "description", ""));
+        if (payload.containsKey("videoUrl")) video.setVideoUrl(str(payload, "videoUrl", video.getVideoUrl()));
+        if (payload.containsKey("duration")) video.setDurationSeconds(parseDurationToSeconds(str(payload, "duration", "0:00")));
+        videoLectureRepository.save(video);
+        return toVideoMap(video);
+    }
+
+    public Map<String, Object> uploadVideo(MultipartFile file, String courseId, String courseName,
+                                           String title, String description, int durationSeconds) {
+        try {
+            Path dir = Paths.get(uploadDir);
+            Files.createDirectories(dir);
+
+            String original = file.getOriginalFilename() != null ? file.getOriginalFilename() : "video";
+            String ext = original.contains(".") ? original.substring(original.lastIndexOf(".")) : ".mp4";
+            String filename = UUID.randomUUID() + ext;
+            Files.copy(file.getInputStream(), dir.resolve(filename), StandardCopyOption.REPLACE_EXISTING);
+
+            CourseEntity course = findOrCreateCourse(courseId, courseName);
+            VideoLectureEntity video = new VideoLectureEntity();
+            video.setCourse(course);
+            video.setTitle(title.isBlank() ? original : title);
+            video.setDescription(description);
+            video.setVideoUrl("/uploads/videos/" + filename);
+            video.setDurationSeconds(durationSeconds > 0 ? durationSeconds : null);
+            videoLectureRepository.save(video);
+            return toVideoMap(video);
+        } catch (IOException e) {
+            return Map.of("message", "파일 업로드 실패: " + e.getMessage());
+        }
+    }
+
     public void deleteVideo(String videoId) {
         Long id = parseId(videoId);
         if (id == null) return;
@@ -235,12 +289,14 @@ public class LearningContentService {
                 .map(this::toSubmissionMap).toList();
     }
 
-    public Map<String, Object> submitAssignment(String username, String assignmentId, String content) {
+    public Map<String, Object> submitAssignment(String username, String mattermostUserId, String assignmentId, String content, String attachmentName, String attachmentData) {
         Long aid = parseId(assignmentId);
         if (aid == null) return Map.of("message", "assignment.not.found");
         AssignmentEntity assignment = assignmentRepository.findById(aid).orElse(null);
         if (assignment == null) return Map.of("message", "assignment.not.found");
-        UserEntity user = userRepository.findByUsername(username).orElse(null);
+        UserEntity user = userRepository.findByUsername(username)
+                .or(() -> mattermostUserId != null ? userRepository.findByMattermostUserId(mattermostUserId) : java.util.Optional.empty())
+                .orElse(null);
         if (user == null) return Map.of("message", "user.not.found");
 
         AssignmentSubmissionEntity submission = submissionRepository
@@ -253,6 +309,10 @@ public class LearningContentService {
                 });
         submission.setContent(content);
         submission.setSubmittedAt(LocalDateTime.now());
+        if (attachmentName != null && !attachmentName.isBlank()) {
+            submission.setAttachmentName(attachmentName);
+            submission.setAttachmentData(attachmentData);
+        }
         submissionRepository.save(submission);
 
         return Map.of("message", "과제가 제출되었습니다.", "submission", toSubmissionMap(submission));
@@ -282,7 +342,9 @@ public class LearningContentService {
 
     public void deleteAssignment(String assignmentId) {
         Long id = parseId(assignmentId);
-        if (id != null) assignmentRepository.deleteById(id);
+        if (id == null) return;
+        submissionRepository.deleteByAssignmentId(id);
+        assignmentRepository.deleteById(id);
     }
 
     public Map<String, Object> gradeSubmission(String submissionId, Integer score, String feedback) {
@@ -433,6 +495,8 @@ public class LearningContentService {
         map.put("score", s.getScore());
         map.put("feedback", s.getFeedback());
         map.put("gradedAt", s.getGradedAt() != null ? s.getGradedAt().format(DT) : null);
+        map.put("attachmentName", s.getAttachmentName() != null ? s.getAttachmentName() : "");
+        map.put("attachmentData", s.getAttachmentData() != null ? s.getAttachmentData() : "");
         return map;
     }
 

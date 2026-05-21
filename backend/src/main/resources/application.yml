@@ -1,6 +1,10 @@
 spring:
   application:
     name: academy-platform-backend
+  servlet:
+    multipart:
+      max-file-size: 2GB
+      max-request-size: 2GB
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/academy}
     username: ${DB_USERNAME:academy}
@@ -41,6 +45,10 @@ security:
 cors:
   allowed-origins: ${CORS_ALLOWED_ORIGINS:*}
 
+video:
+  upload:
+    dir: ${VIDEO_UPLOAD_DIR:/opt/academy/uploads/videos}
+
 academy:
   auth:
     users:
@@ -48,7 +56,7 @@ academy:
         role: admin
         name: 이민권
         email: acvus@naver.com
-        academyName: 스타토치 아카데미
+        academyName: 스타토치
         courses:
           - courseId: course-java
             courseName: Java 기초반
@@ -71,7 +79,7 @@ academy:
         role: student
         name: 김민지
         email: minji@example.com
-        academyName: 스타토치 아카데미
+        academyName: 스타토치
         courses:
           - courseId: course-java
             courseName: Java 기초반
@@ -86,7 +94,7 @@ academy:
         role: student
         name: 박도현
         email: dohyun@example.com
-        academyName: 스타토치 아카데미
+        academyName: 스타토치
         courses:
           - courseId: course-web
             courseName: 웹프로그래밍
@@ -109,7 +117,7 @@ academy:
         role: student
         name: 이수진
         email: sujin@example.com
-        academyName: 스타토치 아카데미
+        academyName: 스타토치
         courses:
           - courseId: course-web
             courseName: 웹프로그래밍

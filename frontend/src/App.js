@@ -8,6 +8,8 @@ import SettingsPanel from './components/shared/SettingsPanel';
 import DateScrollPicker from './components/shared/DateScrollPicker';
 import AttendanceSection from './components/student/AttendanceSection';
 import StaffOverviewSection from './components/staff/StaffOverviewSection';
+import VideoPlayer from './components/VideoPlayer';
+import DurationDetector from './components/DurationDetector';
 
 const DEFAULT_STUDENT_COURSES = [
   { id: 'course-web', name: '웹프로그래밍', shortName: '웹', description: '프론트엔드와 React 수업 자료를 모아보는 강의방입니다.' },
@@ -291,9 +293,11 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
   const [selectedAssignment, setSelectedAssignment] = useState(null);
   const [assignmentSubmission, setAssignmentSubmission] = useState(null);
   const [submissionContent, setSubmissionContent] = useState('');
+  const [submissionFile, setSubmissionFile] = useState(null);
   const [pendingRequests, setPendingRequests] = useState([]);
   const [teacherStudents, setTeacherStudents] = useState([]);
   const [watchHistory, setWatchHistory] = useState([]);
+  const [myWatchHistory, setMyWatchHistory] = useState({});
   const [allSubmissions, setAllSubmissions] = useState([]);
   const [adminUsers, setAdminUsers] = useState([]);
   const [adminUserForm, setAdminUserForm] = useState({
@@ -302,7 +306,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
     name: '',
     email: '',
     password: '',
-    academyName: academyName || '스타토치 아카데미',
+    academyName: academyName || '스타토치',
     courseIds: [],
   });
   const [staffVideoForm, setStaffVideoForm] = useState({
@@ -312,14 +316,13 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
     description: '',
     videoUrl: '',
     duration: '',
+    uploadMode: 'url',
+    uploadFile: null,
   });
-  const [staffAssignmentForm, setStaffAssignmentForm] = useState({
-    courseId: '',
-    courseName: '',
-    title: '',
-    description: '',
-    dueDate: '',
-    maxScore: 100,
+  const [staffAssignmentForm, setStaffAssignmentForm] = useState(() => {
+    const now = new Date();
+    now.setHours(23, 59, 0, 0);
+    return { courseId: '', courseName: '', title: '', description: '', dueDate: now.toISOString().slice(0, 16), maxScore: 100 };
   });
   const [gradingState, setGradingState] = useState({});
   const [attendanceMonth, setAttendanceMonth] = useState({
@@ -406,7 +409,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
   useEffect(() => {
     setAdminUserForm((prev) => ({
       ...prev,
-      academyName: academyName || prev.academyName || '민트학원',
+      academyName: academyName || prev.academyName || '스타토치',
     }));
   }, [academyName]);
 
@@ -486,6 +489,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
       if (activeSection === 'assignments') {
         loadAssignments();
         loadAllSubmissions();
+        loadTeacherStudents();
         return;
       }
 
@@ -503,6 +507,9 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
     if (activeSection === 'videos') {
       setSelectedAssignment(null);
       loadVideos();
+      if (userType === 'student') {
+        api.getMyWatchHistory().then((res) => setMyWatchHistory(res.data || {})).catch(() => {});
+      }
       return;
     }
 
@@ -527,7 +534,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
   }, [userType, activeSection, attendanceMonth.year, attendanceMonth.month, offlineMonth.year, offlineMonth.month]);
 
   const [invitations, setInvitations] = useState([]);
-  const [inviteForm, setInviteForm] = useState({ role: 'student', academyName: academyName || '스타토치 아카데미', expiresAt: new Date().toISOString().slice(0, 10) });
+  const [inviteForm, setInviteForm] = useState({ role: 'student', academyName: academyName || '스타토치', expiresAt: new Date().toISOString().slice(0, 10) });
 
   const loadInvitations = async () => {
     try {
@@ -541,7 +548,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
     try {
       const payload = {
         role: inviteForm.role,
-        academyName: inviteForm.academyName || '스타토치 아카데미',
+        academyName: inviteForm.academyName || '스타토치',
         expiresAt: inviteForm.expiresAt ? `${inviteForm.expiresAt}T23:59:59` : null,
       };
       const response = await api.createInvitation(payload);
@@ -729,8 +736,24 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
 
     setActionLoading(true);
     try {
-      const response = await api.submitAssignment(selectedAssignment.id, { content: submissionContent });
+      let attachmentName = null;
+      let attachmentData = null;
+      if (submissionFile) {
+        attachmentName = submissionFile.name;
+        attachmentData = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = (e) => resolve(e.target.result.split(',')[1]);
+          reader.onerror = reject;
+          reader.readAsDataURL(submissionFile);
+        });
+      }
+      const response = await api.submitAssignment(selectedAssignment.id, {
+        content: submissionContent,
+        attachmentName,
+        attachmentData,
+      });
       setAssignmentSubmission(response.data.submission || null);
+      setSubmissionFile(null);
       setInfoMessage(response.data.message || '과제가 제출되었습니다.');
     } catch (error) {
       setInfoMessage(error.response?.data?.message || error.message);
@@ -873,14 +896,29 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
   };
 
   const handleCreateVideo = async () => {
-    if (!staffVideoForm.title.trim() || !staffVideoForm.videoUrl.trim()) {
-      setInfoMessage('영상 제목과 URL을 입력해주세요.');
-      return;
-    }
-
     setActionLoading(true);
     try {
-      const response = await api.createVideo(staffVideoForm);
+      let response;
+      if (staffVideoForm.uploadMode === 'file') {
+        if (!staffVideoForm.uploadFile) {
+          setInfoMessage('영상 파일을 선택해주세요.');
+          return;
+        }
+        const formData = new FormData();
+        formData.append('file', staffVideoForm.uploadFile);
+        formData.append('courseId', staffVideoForm.courseId);
+        formData.append('courseName', staffVideoForm.courseName);
+        formData.append('title', staffVideoForm.title);
+        formData.append('description', staffVideoForm.description);
+        formData.append('durationSeconds', staffVideoForm.durationSeconds || 0);
+        response = await api.uploadVideoFile(formData);
+      } else {
+        if (!staffVideoForm.title.trim() || !staffVideoForm.videoUrl.trim()) {
+          setInfoMessage('영상 제목과 URL을 입력해주세요.');
+          return;
+        }
+        response = await api.createVideo(staffVideoForm);
+      }
       setInfoMessage(`${response.data?.title || '영상'}이 등록되었습니다.`);
       setStaffVideoForm((prev) => ({
         courseId: prev.courseId,
@@ -889,6 +927,9 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
         description: '',
         videoUrl: '',
         duration: '',
+        uploadMode: prev.uploadMode,
+        uploadFile: null,
+        durationSeconds: 0,
       }));
       await loadVideos();
       await loadWatchHistory();
@@ -913,6 +954,19 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
     }
   };
 
+  const handleUpdateVideo = async (videoId, form) => {
+    setActionLoading(true);
+    try {
+      await api.updateVideo(videoId, form);
+      setInfoMessage('영상이 수정되었습니다.');
+      await loadVideos();
+    } catch (error) {
+      setInfoMessage(error.response?.data?.message || error.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const handleCreateAssignment = async () => {
     if (!staffAssignmentForm.title.trim() || !staffAssignmentForm.dueDate.trim()) {
       setInfoMessage('과제 제목과 마감일을 입력해주세요.');
@@ -923,14 +977,11 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
     try {
       const response = await api.createAssignment(staffAssignmentForm);
       setInfoMessage(`${response.data?.title || '과제'}가 등록되었습니다.`);
-      setStaffAssignmentForm((prev) => ({
-        courseId: prev.courseId,
-        courseName: prev.courseName,
-        title: '',
-        description: '',
-        dueDate: '',
-        maxScore: 100,
-      }));
+      setStaffAssignmentForm((prev) => {
+        const now = new Date();
+        now.setHours(23, 59, 0, 0);
+        return { courseId: prev.courseId, courseName: prev.courseName, title: '', description: '', dueDate: now.toISOString().slice(0, 16), maxScore: 100 };
+      });
       await loadAssignments();
       await loadAllSubmissions();
     } catch (error) {
@@ -1093,7 +1144,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
       name: user.displayName || '',
       role: (user.role || 'student').toLowerCase(),
       email: user.email || '',
-      academyName: user.academyName || academyName || '스타토치 아카데미',
+      academyName: user.academyName || academyName || '스타토치',
       courseIds: (user.courses || []).map((c) => c.courseId),
     });
   };
@@ -1106,7 +1157,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
         role: editForm.role,
         name: editForm.name.trim(),
         email: editForm.email.trim(),
-        academyName: editForm.academyName.trim() || '스타토치 아카데미',
+        academyName: editForm.academyName.trim() || '스타토치',
         courses: availableCourseOptions
           .filter((c) => editForm.courseIds.includes(c.id))
           .map((c) => ({ courseId: c.id, courseName: c.name })),
@@ -1150,7 +1201,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
         name: adminUserForm.name.trim(),
         email: adminUserForm.email.trim(),
         password: adminUserForm.password.trim() || undefined,
-        academyName: adminUserForm.academyName.trim() || '스타토치 아카데미',
+        academyName: adminUserForm.academyName.trim() || '스타토치',
         courses: availableCourseOptions
           .filter((course) => adminUserForm.courseIds.includes(course.id))
           .map((course) => ({
@@ -1167,7 +1218,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
         name: '',
         email: '',
         password: '',
-        academyName: academyName || '스타토치 아카데미',
+        academyName: academyName || '스타토치',
         courseIds: [],
       });
       await loadAdminUsers();
@@ -1204,6 +1255,9 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
         assignmentSubmission={assignmentSubmission}
         submissionContent={submissionContent}
         setSubmissionContent={setSubmissionContent}
+        submissionFile={submissionFile}
+        setSubmissionFile={setSubmissionFile}
+        myWatchHistory={myWatchHistory}
         infoMessage={infoMessage}
         actionLoading={actionLoading}
         contentLoading={contentLoading}
@@ -1280,6 +1334,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
       onApproveRequest={handleApproveRequest}
       onRejectRequest={handleRejectRequest}
       onCreateVideo={handleCreateVideo}
+      onUpdateVideo={handleUpdateVideo}
       onDeleteVideo={handleDeleteVideo}
       onCreateAssignment={handleCreateAssignment}
       onDeleteAssignment={handleDeleteAssignment}
@@ -1361,6 +1416,7 @@ function StaffHome({
   onApproveRequest,
   onRejectRequest,
   onCreateVideo,
+  onUpdateVideo,
   onDeleteVideo,
   onCreateAssignment,
   onDeleteAssignment,
@@ -1396,6 +1452,10 @@ function StaffHome({
   const isAdmin = userType === 'admin';
   const [expandedAssignmentId, setExpandedAssignmentId] = useState(null);
   const [viewingEntry, setViewingEntry] = useState(null);
+  const [courseStudentsCache, setCourseStudentsCache] = useState({});
+  const [editingVideoId, setEditingVideoId] = useState(null);
+  const [editVideoForm, setEditVideoForm] = useState({});
+  const [viewingVideoId, setViewingVideoId] = useState(null);
   const menuItems = isAdmin
     ? [
         { key: 'overview', label: '개요', description: '등록 사용자와 전체 운영 요약' },
@@ -1742,17 +1802,17 @@ function StaffHome({
                 ) : (
                   <div style={{ display: 'grid', gap: '18px' }}>
                     {filteredStudentsByCourse.map((group) => (
-                      <div key={group.courseId} style={{ padding: '18px', borderRadius: '18px', border: '1px solid #dbe4f0', background: '#f8fbff' }}>
-                        <div style={{ fontSize: '20px', fontWeight: 700, color: '#1f2a37', marginBottom: '12px' }}>{group.courseName}</div>
+                      <div key={group.courseId} style={{ padding: '18px', borderRadius: '18px', border: `1px solid ${isDarkMode ? '#2d3748' : '#dbe4f0'}`, background: isDarkMode ? '#1a2236' : '#f8fbff' }}>
+                        <div style={{ fontSize: '20px', fontWeight: 700, color: isDarkMode ? '#e2e8f0' : '#1f2a37', marginBottom: '12px' }}>{group.courseName}</div>
                         <div style={{ display: 'grid', gap: '12px' }}>
                           {group.students.map((student) => (
-                            <div key={`${group.courseId}-${student.username}`} style={{ padding: '14px 16px', borderRadius: '16px', background: 'white', border: '1px solid #e2e8f0' }}>
+                            <div key={`${group.courseId}-${student.username}`} style={{ padding: '14px 16px', borderRadius: '16px', background: isDarkMode ? '#1e2533' : 'white', border: `1px solid ${isDarkMode ? '#2d3748' : '#e2e8f0'}` }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
                                 <div>
-                                  <div style={{ fontSize: '18px', fontWeight: 700, color: '#1f2a37' }}>{student.displayName}</div>
-                                  <div style={{ color: '#64748b', marginTop: '4px' }}>{student.username} · {student.email}</div>
+                                  <div style={{ fontSize: '18px', fontWeight: 700, color: isDarkMode ? '#e2e8f0' : '#1f2a37' }}>{student.displayName}</div>
+                                  <div style={{ color: isDarkMode ? '#94a3b8' : '#64748b', marginTop: '4px' }}>{student.username} · {student.email}</div>
                                 </div>
-                                <div style={{ color: '#475569', fontSize: '14px' }}>{student.academyName}</div>
+                                <div style={{ color: isDarkMode ? '#94a3b8' : '#475569', fontSize: '14px' }}>{student.academyName}</div>
                               </div>
                               {(student.schedules || []).length > 0 ? (
                                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '12px' }}>
@@ -1917,6 +1977,7 @@ function StaffHome({
                     month={offlineMonth.month}
                     offlineClasses={filteredOfflineClasses}
                     onEditOfflineClass={onEditOfflineClass}
+                    isDarkMode={isDarkMode}
                   />
                 )}
               </div>
@@ -1982,13 +2043,67 @@ function StaffHome({
               <div className="dashboard-card" style={{ borderRadius: '24px', padding: '28px' }}>
                 <h3 className="section-heading">강의 영상 등록</h3>
                 <div style={{ display: 'grid', gap: '12px', maxWidth: '760px' }}>
-                  <select value={staffVideoForm.courseId} onChange={(event) => { const course = mappedCourses.find(c => c.id === event.target.value); setStaffVideoForm((prev) => ({ ...prev, courseId: event.target.value, courseName: course?.name || event.target.value })); }} style={staffInputStyle}>
-                    {mappedCourses.map(course => (<option key={course.id} value={course.id}>{course.name}</option>))}
+                  {/* 과목 선택 */}
+                  <select value={staffVideoForm.courseId} onChange={(event) => { const courseList = isAdmin ? adminCourseOptions : mappedCourses; const course = courseList.find(c => c.id === event.target.value); setStaffVideoForm((prev) => ({ ...prev, courseId: event.target.value, courseName: course?.name || event.target.value })); }} style={staffInputStyle}>
+                    <option value="">과목 선택</option>
+                    {(isAdmin ? adminCourseOptions : mappedCourses).map(course => (<option key={course.id} value={course.id}>{course.name}</option>))}
                   </select>
                   <input type="text" placeholder="영상 제목" value={staffVideoForm.title} onChange={(event) => setStaffVideoForm((prev) => ({ ...prev, title: event.target.value }))} style={staffInputStyle} />
-                  <textarea placeholder="영상 설명" value={staffVideoForm.description} onChange={(event) => setStaffVideoForm((prev) => ({ ...prev, description: event.target.value }))} rows={4} style={{ ...staffInputStyle, resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.6 }} />
-                  <input type="text" placeholder="YouTube URL" value={staffVideoForm.videoUrl} onChange={(event) => setStaffVideoForm((prev) => ({ ...prev, videoUrl: event.target.value }))} style={staffInputStyle} />
-                  <input type="text" placeholder="재생 시간 예: 18:24" value={staffVideoForm.duration} onChange={(event) => setStaffVideoForm((prev) => ({ ...prev, duration: event.target.value }))} style={staffInputStyle} />
+                  <textarea placeholder="영상 설명" value={staffVideoForm.description} onChange={(event) => setStaffVideoForm((prev) => ({ ...prev, description: event.target.value }))} rows={3} style={{ ...staffInputStyle, resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.6 }} />
+
+                  {/* URL / 파일 모드 토글 */}
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    {['url', 'file'].map((mode) => (
+                      <button key={mode} type="button" onClick={() => setStaffVideoForm((p) => ({ ...p, uploadMode: mode }))}
+                        style={{ padding: '6px 18px', borderRadius: '99px', border: '1px solid #dbe4f0', background: staffVideoForm.uploadMode === mode ? '#6366f1' : '#fff', color: staffVideoForm.uploadMode === mode ? '#fff' : '#334155', fontWeight: 600, cursor: 'pointer' }}>
+                        {mode === 'url' ? 'YouTube URL' : '파일 업로드'}
+                      </button>
+                    ))}
+                  </div>
+
+                  {staffVideoForm.uploadMode === 'url' ? (
+                    <>
+                      <input type="text" placeholder="YouTube URL" value={staffVideoForm.videoUrl}
+                        onChange={(event) => setStaffVideoForm((prev) => ({ ...prev, videoUrl: event.target.value, duration: '', durationSeconds: 0 }))}
+                        style={staffInputStyle} />
+                      {/* 자동 재생시간 감지 */}
+                      <DurationDetector
+                        url={staffVideoForm.videoUrl}
+                        onDuration={(sec) => {
+                          const m = Math.floor(sec / 60);
+                          const s = Math.floor(sec % 60);
+                          setStaffVideoForm((p) => ({ ...p, duration: `${m}:${s.toString().padStart(2, '0')}`, durationSeconds: Math.floor(sec) }));
+                        }}
+                      />
+                      <input type="text" placeholder="재생 시간 (자동 감지)" value={staffVideoForm.duration}
+                        onChange={(event) => setStaffVideoForm((prev) => ({ ...prev, duration: event.target.value }))}
+                        style={{ ...staffInputStyle, color: staffVideoForm.duration ? '#16a34a' : undefined }} />
+                    </>
+                  ) : (
+                    <>
+                      <input type="file" accept="video/*"
+                        onChange={(e) => {
+                          const file = e.target.files[0];
+                          if (!file) return;
+                          setStaffVideoForm((p) => ({ ...p, uploadFile: file, title: p.title || file.name }));
+                          const vid = document.createElement('video');
+                          vid.preload = 'metadata';
+                          vid.onloadedmetadata = () => {
+                            const sec = Math.floor(vid.duration);
+                            const m = Math.floor(sec / 60);
+                            const s = sec % 60;
+                            setStaffVideoForm((p) => ({ ...p, duration: `${m}:${s.toString().padStart(2, '0')}`, durationSeconds: sec }));
+                            URL.revokeObjectURL(vid.src);
+                          };
+                          vid.src = URL.createObjectURL(file);
+                        }}
+                        style={{ fontSize: '14px' }} />
+                      <input type="text" placeholder="재생 시간 (자동 감지)" value={staffVideoForm.duration || ''}
+                        onChange={(event) => setStaffVideoForm((prev) => ({ ...prev, duration: event.target.value }))}
+                        style={{ ...staffInputStyle, color: staffVideoForm.duration ? '#16a34a' : undefined }} />
+                    </>
+                  )}
+
                   <div>
                     <button type="button" className="legacy-login-button" onClick={onCreateVideo} disabled={actionLoading}>
                       {actionLoading ? '등록 중...' : '영상 등록'}
@@ -2005,19 +2120,93 @@ function StaffHome({
                   <p className="muted-text">등록된 영상이 없습니다.</p>
                 ) : (
                   <div style={{ display: 'grid', gap: '14px' }}>
-                    {filteredVideos.map((video) => (
+                    {filteredVideos.map((video) => {
+                      const isEditing = editingVideoId === video.id;
+                      const isViewing = viewingVideoId === video.id;
+                      const embedUrl = (() => {
+                        const url = video.videoUrl || '';
+                        if (url.includes('/embed/')) return url;
+                        const short = url.match(/youtu\.be\/([^?&]+)/);
+                        if (short) return `https://www.youtube.com/embed/${short[1]}`;
+                        const watch = url.match(/[?&]v=([^&]+)/);
+                        if (watch) return `https://www.youtube.com/embed/${watch[1]}`;
+                        return url;
+                      })();
+                      return (
                       <div key={video.id} className="info-card">
                         <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '8px' }}>{video.courseName}</div>
                         <div style={{ fontSize: '20px', fontWeight: 700, color: '#1f2a37', marginBottom: '8px' }}>{video.title}</div>
                         <div style={{ color: '#64748b', lineHeight: 1.6, marginBottom: '10px' }}>{video.description}</div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
                           <div style={{ fontSize: '14px', color: '#475569' }}>강사 {video.teacherName} · 재생 시간 {video.duration}</div>
-                          <button type="button" className="ghost-button" onClick={() => onDeleteVideo(video.id)}>
-                            삭제
-                          </button>
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <button type="button" className="ghost-button" onClick={() => {
+                              if (isEditing) {
+                                setEditingVideoId(null);
+                              } else {
+                                setEditingVideoId(video.id);
+                                setEditVideoForm({
+                                  courseId: video.courseId,
+                                  courseName: video.courseName,
+                                  title: video.title,
+                                  description: video.description || '',
+                                  videoUrl: video.videoUrl,
+                                  duration: video.duration,
+                                });
+                              }
+                            }}>
+                              {isEditing ? '취소' : '수정'}
+                            </button>
+                            <button type="button" className="ghost-button" onClick={() => setViewingVideoId(isViewing ? null : video.id)}>
+                              {isViewing ? '닫기' : '보기'}
+                            </button>
+                            <button type="button" className="ghost-button" style={{ color: '#ef4444' }} onClick={() => onDeleteVideo(video.id)}>
+                              삭제
+                            </button>
+                          </div>
                         </div>
+
+                        {isViewing && (
+                          <div style={{ marginTop: '14px', borderTop: '1px solid #e2e8f0', paddingTop: '14px' }}>
+                            <div style={{ borderRadius: '14px', overflow: 'hidden', background: '#0f172a' }}>
+                              <iframe
+                                title={video.title}
+                                src={embedUrl}
+                                style={{ width: '100%', height: '400px', border: 'none' }}
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                allowFullScreen
+                              />
+                            </div>
+                            <div style={{ marginTop: '8px', textAlign: 'right' }}>
+                              <a href={video.videoUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: '13px', color: '#6366f1' }}>YouTube에서 보기 ↗</a>
+                            </div>
+                          </div>
+                        )}
+
+                        {isEditing && (
+                          <div style={{ marginTop: '14px', borderTop: '1px solid #e2e8f0', paddingTop: '14px', display: 'grid', gap: '10px' }}>
+                            <select
+                              value={editVideoForm.courseId}
+                              onChange={(e) => { const c = (isAdmin ? adminCourseOptions : mappedCourses).find(x => x.id === e.target.value); setEditVideoForm((p) => ({ ...p, courseId: e.target.value, courseName: c?.name || e.target.value })); }}
+                              style={staffInputStyle}
+                            >
+                              <option value="">과목 선택</option>
+                              {(isAdmin ? adminCourseOptions : mappedCourses).map(c => (<option key={c.id} value={c.id}>{c.name}</option>))}
+                            </select>
+                            <input type="text" placeholder="영상 제목" value={editVideoForm.title} onChange={(e) => setEditVideoForm((p) => ({ ...p, title: e.target.value }))} style={staffInputStyle} />
+                            <textarea placeholder="영상 설명" value={editVideoForm.description} onChange={(e) => setEditVideoForm((p) => ({ ...p, description: e.target.value }))} rows={3} style={{ ...staffInputStyle, resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.6 }} />
+                            <input type="text" placeholder="YouTube URL" value={editVideoForm.videoUrl} onChange={(e) => setEditVideoForm((p) => ({ ...p, videoUrl: e.target.value }))} style={staffInputStyle} />
+                            <input type="text" placeholder="재생 시간 예: 18:24" value={editVideoForm.duration} onChange={(e) => setEditVideoForm((p) => ({ ...p, duration: e.target.value }))} style={staffInputStyle} />
+                            <div>
+                              <button type="button" className="legacy-login-button" disabled={actionLoading} onClick={async () => { await onUpdateVideo(video.id, editVideoForm); setEditingVideoId(null); }}>
+                                {actionLoading ? '저장 중...' : '저장'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -2060,19 +2249,20 @@ function StaffHome({
                   <select
                     value={staffAssignmentForm.courseId || ''}
                     onChange={(event) => {
-                      const course = mappedCourses.find((c) => c.id === event.target.value);
+                      const courseList = isAdmin ? adminCourseOptions : mappedCourses;
+                      const course = courseList.find((c) => c.id === event.target.value);
                       setStaffAssignmentForm((prev) => ({ ...prev, courseId: event.target.value, courseName: course?.name || event.target.value }));
                     }}
                     style={staffInputStyle}
                   >
                     <option value="">과목 선택</option>
-                    {mappedCourses.map((course) => (
+                    {(isAdmin ? adminCourseOptions : mappedCourses).map((course) => (
                       <option key={course.id} value={course.id}>{course.name}</option>
                     ))}
                   </select>
                   <input type="text" placeholder="과제 제목" value={staffAssignmentForm.title} onChange={(event) => setStaffAssignmentForm((prev) => ({ ...prev, title: event.target.value }))} style={staffInputStyle} />
                   <textarea placeholder="과제 설명" value={staffAssignmentForm.description} onChange={(event) => setStaffAssignmentForm((prev) => ({ ...prev, description: event.target.value }))} rows={4} style={{ ...staffInputStyle, resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.6 }} />
-                  <input type="text" placeholder="마감일 예: 2026-04-07T18:00:00" value={staffAssignmentForm.dueDate} onChange={(event) => setStaffAssignmentForm((prev) => ({ ...prev, dueDate: event.target.value }))} style={staffInputStyle} />
+                  <input type="datetime-local" value={staffAssignmentForm.dueDate} onChange={(event) => setStaffAssignmentForm((prev) => ({ ...prev, dueDate: event.target.value }))} style={staffInputStyle} />
                   <input type="number" placeholder="배점" value={staffAssignmentForm.maxScore} onChange={(event) => setStaffAssignmentForm((prev) => ({ ...prev, maxScore: Number(event.target.value) }))} style={staffInputStyle} />
                   <div>
                     <button type="button" className="legacy-login-button" onClick={onCreateAssignment} disabled={actionLoading}>
@@ -2091,7 +2281,8 @@ function StaffHome({
                 ) : (
                   <div style={{ display: 'grid', gap: '18px' }}>
                     {filteredAssignments.map((assignment) => {
-                      const courseStudents = (studentsByCourse.find((g) => g.courseId === assignment.courseId)?.students) || [];
+                      const cacheKey = assignment.courseId || assignment.id;
+                      const courseStudents = courseStudentsCache[cacheKey] || [];
                       const submissionsForAssignment = allSubmissions.filter((s) => s.assignmentId === assignment.id);
                       const isExpanded = expandedAssignmentId === assignment.id;
                       return (
@@ -2105,9 +2296,23 @@ function StaffHome({
                               <button
                                 type="button"
                                 className="ghost-button"
-                                onClick={() => {
-                                  setExpandedAssignmentId(isExpanded ? null : assignment.id);
-                                  setViewingEntry(null);
+                                onClick={async () => {
+                                  if (isExpanded) {
+                                    setExpandedAssignmentId(null);
+                                    setViewingEntry(null);
+                                  } else {
+                                    setExpandedAssignmentId(assignment.id);
+                                    setViewingEntry(null);
+                                    const cacheKey = assignment.courseId || assignment.id;
+                                    if (!(cacheKey in courseStudentsCache)) {
+                                      try {
+                                        const res = await api.getCourseStudents(assignment.courseId);
+                                        setCourseStudentsCache((prev) => ({ ...prev, [cacheKey]: res.data || [] }));
+                                      } catch (e) {
+                                        setCourseStudentsCache((prev) => ({ ...prev, [cacheKey]: [] }));
+                                      }
+                                    }
+                                  }
                                 }}
                               >
                                 {isExpanded ? '학생 목록 닫기' : `학생 제출 현황 (${submissionsForAssignment.length}/${courseStudents.length})`}
@@ -2120,8 +2325,12 @@ function StaffHome({
 
                           {isExpanded && (
                             <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '14px' }}>
-                              {courseStudents.length === 0 ? (
-                                <p className="muted-text" style={{ fontSize: '14px' }}>이 과목에 등록된 학생이 없습니다.</p>
+                              {!(cacheKey in courseStudentsCache) ? (
+                                <p className="muted-text" style={{ fontSize: '14px' }}>학생 목록 불러오는 중...</p>
+                              ) : courseStudents.length === 0 ? (
+                                <p className="muted-text" style={{ fontSize: '14px' }}>
+                                  {!assignment.courseId ? '과목이 지정되지 않은 과제입니다. 삭제 후 다시 등록해주세요.' : '이 과목에 등록된 학생이 없습니다.'}
+                                </p>
                               ) : (
                                 <div style={{ display: 'grid', gap: '8px' }}>
                                   {courseStudents.map((student) => {
@@ -2158,7 +2367,23 @@ function StaffHome({
 
                                         {isViewing && submission && (
                                           <div style={{ margin: '8px 0 4px 0', padding: '16px', background: '#fff', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                                            <div style={{ color: '#334155', lineHeight: 1.7, marginBottom: '16px', whiteSpace: 'pre-wrap' }}>{submission.content}</div>
+                                            <div style={{ color: '#334155', lineHeight: 1.7, marginBottom: '12px', whiteSpace: 'pre-wrap' }}>{submission.content}</div>
+                                            {submission.attachmentName && (
+                                              <div style={{ marginBottom: '16px' }}>
+                                                <button
+                                                  type="button"
+                                                  className="ghost-button"
+                                                  onClick={() => {
+                                                    const link = document.createElement('a');
+                                                    link.href = `data:application/octet-stream;base64,${submission.attachmentData}`;
+                                                    link.download = submission.attachmentName;
+                                                    link.click();
+                                                  }}
+                                                >
+                                                  첨부파일 다운로드: {submission.attachmentName}
+                                                </button>
+                                              </div>
+                                            )}
                                             <div style={{ display: 'grid', gap: '10px', maxWidth: '520px' }}>
                                               <input
                                                 type="number"
@@ -2252,6 +2477,9 @@ function StudentHome({
   assignmentSubmission,
   submissionContent,
   setSubmissionContent,
+  submissionFile,
+  setSubmissionFile,
+  myWatchHistory,
   infoMessage,
   actionLoading,
   contentLoading,
@@ -2373,66 +2601,49 @@ function StudentHome({
               ) : filteredVideos.length === 0 ? (
                 <p className="muted-text">등록된 영상이 없습니다.</p>
               ) : selectedVideo ? (
-                <div style={{ display: 'grid', gap: '16px' }}>
-                  <button
-                    type="button"
-                    className="ghost-button"
-                    style={{ width: 'fit-content', color: '#334155', borderColor: '#dbe4f0', background: '#fff' }}
-                    onClick={() => setSelectedVideo(null)}
-                  >
-                    목록으로 돌아가기
-                  </button>
-                  <div className="info-card">
-                    <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '8px' }}>{selectedVideo.courseName}</div>
-                    <div style={{ fontSize: '24px', fontWeight: 700, color: '#1f2a37', marginBottom: '10px' }}>{selectedVideo.title}</div>
-                    <div style={{ color: '#64748b', lineHeight: 1.7, marginBottom: '14px' }}>{selectedVideo.description}</div>
-                    <div style={{ fontSize: '14px', color: '#475569', marginBottom: '18px' }}>
-                      강사 {selectedVideo.teacherName} · 재생 시간 {selectedVideo.duration}
-                    </div>
-                    <div style={{ borderRadius: '18px', overflow: 'hidden', background: '#0f172a' }}>
-                      <iframe
-                        title={selectedVideo.title}
-                        src={(() => {
-                          const url = selectedVideo.videoUrl || '';
-                          if (url.includes('/embed/')) return url;
-                          const short = url.match(/youtu\.be\/([^?&]+)/);
-                          if (short) return `https://www.youtube.com/embed/${short[1]}`;
-                          const watch = url.match(/[?&]v=([^&]+)/);
-                          if (watch) return `https://www.youtube.com/embed/${watch[1]}`;
-                          return url;
-                        })()}
-                        style={{ width: '100%', height: '420px', border: 'none' }}
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                      />
-                    </div>
-                    <div style={{ marginTop: '10px', textAlign: 'right' }}>
-                      <a href={selectedVideo.videoUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: '13px', color: '#6366f1' }}>YouTube에서 보기 ↗</a>
-                    </div>
-                  </div>
-                </div>
+                <VideoPlayer
+                  videoId={selectedVideo.id}
+                  onBack={() => setSelectedVideo(null)}
+                />
               ) : (
                 <div style={{ display: 'grid', gap: '14px' }}>
-                  {filteredVideos.map((video) => (
+                  {filteredVideos.map((video) => {
+                    const progress = myWatchHistory[video.id] || null;
+                    const pct = progress?.percentage ?? 0;
+                    const completed = progress?.completed ?? false;
+                    return (
                     <button
                       key={video.id}
                       type="button"
                       onClick={() => onSelectVideo(video.id)}
                       style={{
                         padding: '18px',
-                        border: '1px solid #dbe4f0',
+                        border: `1px solid ${completed ? '#bbf7d0' : '#dbe4f0'}`,
                         borderRadius: '18px',
-                        background: '#f8fbff',
+                        background: completed ? '#f0fdf4' : '#f8fbff',
                         textAlign: 'left',
                         cursor: 'pointer',
                       }}
                     >
-                      <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '8px' }}>{video.courseName}</div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                        <div style={{ fontSize: '13px', color: '#64748b' }}>{video.courseName}</div>
+                        {progress && (
+                          <span style={{ fontSize: '12px', fontWeight: 600, color: completed ? '#16a34a' : '#6366f1', background: completed ? '#dcfce7' : '#ede9fe', padding: '2px 10px', borderRadius: '99px' }}>
+                            {completed ? '완료' : `${pct}%`}
+                          </span>
+                        )}
+                      </div>
                       <div style={{ fontSize: '20px', fontWeight: 700, color: '#1f2a37', marginBottom: '8px' }}>{video.title}</div>
                       <div style={{ color: '#64748b', lineHeight: 1.6, marginBottom: '10px' }}>{video.description}</div>
-                      <div style={{ fontSize: '14px', color: '#475569' }}>강사 {video.teacherName} · 재생 시간 {video.duration}</div>
+                      <div style={{ fontSize: '14px', color: '#475569', marginBottom: progress ? '10px' : 0 }}>강사 {video.teacherName} · 재생 시간 {video.duration}</div>
+                      {progress && (
+                        <div style={{ width: '100%', height: '6px', background: '#e2e8f0', borderRadius: '99px', overflow: 'hidden' }}>
+                          <div style={{ width: `${pct}%`, height: '100%', background: completed ? '#22c55e' : '#6366f1', borderRadius: '99px', transition: 'width 0.3s' }} />
+                        </div>
+                      )}
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -2472,6 +2683,7 @@ function StudentHome({
                       month={offlineMonth.month}
                       offlineClasses={filteredOfflineClasses}
                       selectable={false}
+                      isDarkMode={isDarkMode}
                     />
 
                     <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', margin: '18px 0 20px' }}>
@@ -2537,41 +2749,71 @@ function StudentHome({
                     </div>
 
                     {assignmentSubmission && (
-                      <div style={{ marginBottom: '18px', padding: '14px 16px', borderRadius: '16px', background: '#eff6ff', color: '#1d4ed8' }}>
-                        제출 완료: {assignmentSubmission.submittedAt}
+                      <div style={{ marginBottom: '18px', padding: '14px 16px', borderRadius: '16px', background: assignmentSubmission.score !== null && assignmentSubmission.score !== undefined ? '#d4edda' : '#eff6ff', color: assignmentSubmission.score !== null && assignmentSubmission.score !== undefined ? '#155724' : '#1d4ed8', display: 'grid', gap: '8px' }}>
+                        <div>
+                          {assignmentSubmission.score !== null && assignmentSubmission.score !== undefined ? '✓ 채점 완료' : '✓ 제출 완료'}
+                          {' '}: {new Date(assignmentSubmission.submittedAt).toLocaleString('ko-KR')}
+                        </div>
                         {assignmentSubmission.score !== null && assignmentSubmission.score !== undefined && (
-                          <span> · 점수 {assignmentSubmission.score}점</span>
+                          <div style={{ fontWeight: 700, fontSize: '16px' }}>
+                            점수: {assignmentSubmission.score} / {selectedAssignment.maxScore}점
+                          </div>
+                        )}
+                        {assignmentSubmission.score !== null && assignmentSubmission.score !== undefined && (
+                          <div style={{ marginTop: '4px', padding: '10px 12px', borderRadius: '10px', background: 'rgba(255,255,255,0.6)', color: '#212529' }}>
+                            <div style={{ fontWeight: 600, marginBottom: '4px', fontSize: '13px' }}>강사 피드백</div>
+                            <div style={{ fontSize: '14px', lineHeight: 1.6, whiteSpace: 'pre-line', color: assignmentSubmission.feedback ? '#212529' : '#6c757d', fontStyle: assignmentSubmission.feedback ? 'normal' : 'italic' }}>
+                              {assignmentSubmission.feedback || '(피드백 없음)'}
+                            </div>
+                          </div>
                         )}
                       </div>
                     )}
 
-                    <div style={{ display: 'grid', gap: '12px' }}>
-                      <label style={{ fontWeight: 700, color: '#334155' }}>제출 내용</label>
-                      <textarea
-                        value={submissionContent}
-                        onChange={(event) => setSubmissionContent(event.target.value)}
-                        rows={10}
-                        placeholder="과제 내용을 작성하세요."
-                        style={{
-                          width: '100%',
-                          padding: '14px 16px',
-                          borderRadius: '16px',
-                          border: '1px solid #dbe4f0',
-                          resize: 'vertical',
-                          fontFamily: 'inherit',
-                          lineHeight: 1.6,
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="legacy-login-button"
-                        style={{ width: 'fit-content' }}
-                        onClick={onSubmitAssignment}
-                        disabled={actionLoading}
-                      >
-                        {actionLoading ? '제출 중...' : assignmentSubmission ? '다시 제출하기' : '과제 제출'}
-                      </button>
-                    </div>
+                    {assignmentSubmission?.score !== null && assignmentSubmission?.score !== undefined ? (
+                      <div style={{ padding: '12px 16px', borderRadius: '12px', background: '#f8f9fa', color: '#6c757d', fontSize: '14px', textAlign: 'center' }}>
+                        채점이 완료된 과제는 수정할 수 없습니다.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gap: '12px' }}>
+                        <label style={{ fontWeight: 700, color: '#334155' }}>제출 내용</label>
+                        <textarea
+                          value={submissionContent}
+                          onChange={(event) => setSubmissionContent(event.target.value)}
+                          rows={10}
+                          placeholder="과제 내용을 작성하세요."
+                          style={{
+                            width: '100%',
+                            padding: '14px 16px',
+                            borderRadius: '16px',
+                            border: '1px solid #dbe4f0',
+                            resize: 'vertical',
+                            fontFamily: 'inherit',
+                            lineHeight: 1.6,
+                          }}
+                        />
+                        <div>
+                          <label style={{ fontWeight: 700, color: '#334155', display: 'block', marginBottom: '6px' }}>파일 첨부 (선택)</label>
+                          <input
+                            type="file"
+                            onChange={(e) => setSubmissionFile(e.target.files[0] || null)}
+                            style={{ fontSize: '14px' }}
+                          />
+                          {submissionFile && (
+                            <span style={{ fontSize: '13px', color: '#64748b', marginLeft: '8px' }}>{submissionFile.name}</span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="legacy-login-button"
+                          style={{ width: 'fit-content' }}
+                          onClick={onSubmitAssignment}
+                          disabled={actionLoading}
+                        >
+                          {actionLoading ? '제출 중...' : assignmentSubmission ? '다시 제출하기' : '과제 제출'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -2712,7 +2954,7 @@ function LegendItem({ color, border, label }) {
   );
 }
 
-function OfflineClassCalendar({ year, month, offlineClasses, onEditOfflineClass, selectable = true }) {
+function OfflineClassCalendar({ year, month, offlineClasses, onEditOfflineClass, selectable = true, isDarkMode = false }) {
   const firstDay = new Date(year, month - 1, 1);
   const lastDate = new Date(year, month, 0).getDate();
   const startOffset = firstDay.getDay();
@@ -2723,6 +2965,16 @@ function OfflineClassCalendar({ year, month, offlineClasses, onEditOfflineClass,
     return accumulator;
   }, {});
   const cells = [];
+
+  const cellBgEmpty = isDarkMode ? '#1e2533' : '#ffffff';
+  const cellBgFilled = isDarkMode ? '#1a2236' : '#f8fbff';
+  const cellBorder = isDarkMode ? '#2d3748' : '#dbe4f0';
+  const dayColor = isDarkMode ? '#94a3b8' : '#334155';
+  const headerColor = isDarkMode ? '#64748b' : '#64748b';
+  const eventBgNormal = isDarkMode ? '#2d3561' : '#eef2ff';
+  const eventColorNormal = isDarkMode ? '#a5b4fc' : '#4338ca';
+  const eventBgOverride = isDarkMode ? '#3d2012' : '#fff7ed';
+  const eventColorOverride = isDarkMode ? '#fb923c' : '#c2410c';
 
   for (let index = 0; index < startOffset; index += 1) {
     cells.push(<div key={`offline-blank-${index}`} style={{ minHeight: '120px' }} />);
@@ -2737,15 +2989,15 @@ function OfflineClassCalendar({ year, month, offlineClasses, onEditOfflineClass,
         style={{
           minHeight: '120px',
           borderRadius: '18px',
-          border: '1px solid #dbe4f0',
-          background: items.length > 0 ? '#f8fbff' : '#ffffff',
+          border: `1px solid ${cellBorder}`,
+          background: items.length > 0 ? cellBgFilled : cellBgEmpty,
           padding: '12px',
           display: 'flex',
           flexDirection: 'column',
           gap: '8px',
         }}
       >
-        <div style={{ fontWeight: 700, color: '#334155' }}>{day}</div>
+        <div style={{ fontWeight: 700, color: dayColor }}>{day}</div>
         <div style={{ display: 'grid', gap: '6px' }}>
           {items.map((item) => (
             <button
@@ -2756,8 +3008,8 @@ function OfflineClassCalendar({ year, month, offlineClasses, onEditOfflineClass,
               style={{
                 textAlign: 'left',
                 border: 'none',
-                background: item.isOverride ? '#fff7ed' : '#eef2ff',
-                color: item.isOverride ? '#c2410c' : '#4338ca',
+                background: item.isOverride ? eventBgOverride : eventBgNormal,
+                color: item.isOverride ? eventColorOverride : eventColorNormal,
                 borderRadius: '12px',
                 padding: '8px 10px',
                 cursor: selectable ? 'pointer' : 'default',
@@ -2777,7 +3029,7 @@ function OfflineClassCalendar({ year, month, offlineClasses, onEditOfflineClass,
     <div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: '10px', marginBottom: '10px' }}>
         {['일', '월', '화', '수', '목', '금', '토'].map((label) => (
-          <div key={label} style={{ textAlign: 'center', fontWeight: 700, color: '#64748b', paddingBottom: '4px' }}>
+          <div key={label} style={{ textAlign: 'center', fontWeight: 700, color: headerColor, paddingBottom: '4px' }}>
             {label}
           </div>
         ))}
