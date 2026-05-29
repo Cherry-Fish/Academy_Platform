@@ -336,6 +336,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
   const [infoMessage, setInfoMessage] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const [contentLoading, setContentLoading] = useState(false);
+  const [attendanceSession, setAttendanceSession] = useState(null);
   const [settingsName, setSettingsName] = useState(displayName || username);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -356,6 +357,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
     location: '학원 301호',
     capacity: 18,
   });
+  const [useSpecificDate, setUseSpecificDate] = useState(false);
   const deviceInfo = useMemo(() => getDeviceInfo(), []);
   const studentCourses = useMemo(() => {
     if (userType !== 'student') {
@@ -501,6 +503,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
 
     if (activeSection === 'attendance') {
       loadStudentAttendance(attendanceMonth.year, attendanceMonth.month);
+      loadAttendanceSession();
       return;
     }
 
@@ -599,6 +602,13 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
     } finally {
       setContentLoading(false);
     }
+  };
+
+  const loadAttendanceSession = async () => {
+    try {
+      const response = await api.getAttendanceSession();
+      setAttendanceSession(response.data || null);
+    } catch { /* silent */ }
   };
 
   const loadTodayAttendance = async () => {
@@ -769,6 +779,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
       const response = await api.checkAttendance();
       setInfoMessage(response.data.message || '출석이 완료되었습니다.');
       await loadStudentAttendance(attendanceMonth.year, attendanceMonth.month);
+      loadAttendanceSession();
     } catch (error) {
       setInfoMessage(error.response?.data?.message || error.message);
     } finally {
@@ -1019,11 +1030,20 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
       location: '학원 301호',
       capacity: 18,
     });
+    setUseSpecificDate(false);
   };
 
   const handleCreateOfflineClass = async () => {
-    if (!staffOfflineClassForm.title.trim() || !staffOfflineClassForm.dayOfWeek) {
-      setInfoMessage('오프라인 강의 제목과 반복 요일을 입력해주세요.');
+    if (!staffOfflineClassForm.title.trim()) {
+      setInfoMessage(useSpecificDate ? '오프라인 강의 제목과 날짜를 입력해주세요.' : '오프라인 강의 제목과 반복 요일을 입력해주세요.');
+      return;
+    }
+    if (useSpecificDate && !staffOfflineClassForm.startDate) {
+      setInfoMessage('날짜를 입력해주세요.');
+      return;
+    }
+    if (!useSpecificDate && !staffOfflineClassForm.dayOfWeek) {
+      setInfoMessage('반복 요일을 선택해주세요.');
       return;
     }
 
@@ -1070,6 +1090,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
       location: offlineClass.location || '',
       capacity: offlineClass.capacity || 18,
     });
+    setUseSpecificDate(true);
     setInfoMessage(`${offlineClass.classDate} 수업을 수정하는 중입니다.`);
   };
 
@@ -1261,6 +1282,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
         infoMessage={infoMessage}
         actionLoading={actionLoading}
         contentLoading={contentLoading}
+        attendanceSession={attendanceSession}
         onAttendance={handleAttendance}
         onAttendanceMonthChange={handleAttendanceMonthChange}
         onOfflineMonthChange={handleOfflineMonthChange}
@@ -1330,6 +1352,8 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
       setStaffAssignmentForm={setStaffAssignmentForm}
       staffOfflineClassForm={staffOfflineClassForm}
       setStaffOfflineClassForm={setStaffOfflineClassForm}
+      useSpecificDate={useSpecificDate}
+      setUseSpecificDate={setUseSpecificDate}
       gradingState={gradingState}
       onApproveRequest={handleApproveRequest}
       onRejectRequest={handleRejectRequest}
@@ -1412,6 +1436,8 @@ function StaffHome({
   setStaffAssignmentForm,
   staffOfflineClassForm,
   setStaffOfflineClassForm,
+  useSpecificDate,
+  setUseSpecificDate,
   gradingState,
   onApproveRequest,
   onRejectRequest,
@@ -1892,10 +1918,14 @@ function StaffHome({
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', marginBottom: '18px', flexWrap: 'wrap' }}>
                   <div>
                     <h3 className="section-heading" style={{ marginBottom: '8px' }}>
-                      {staffOfflineClassForm.id ? '오프라인 강의 날짜 수정' : '오프라인 강의 반복 시간 등록'}
+                      {staffOfflineClassForm.id ? '오프라인 강의 날짜 수정' : useSpecificDate ? '오프라인 강의 특정 날짜 등록' : '오프라인 강의 반복 시간 등록'}
                     </h3>
                     <p className="muted-text" style={{ margin: 0 }}>
-                      한 번 등록한 수업은 매주 반복으로 생성되고, 아래 캘린더에서 날짜별 수업을 눌러 개별 수정할 수 있습니다.
+                      {staffOfflineClassForm.id
+                        ? '해당 날짜의 수업 정보를 수정합니다.'
+                        : useSpecificDate
+                          ? '특정 날짜에 단발성으로 진행되는 오프라인 강의를 등록합니다.'
+                          : '한 번 등록한 수업은 매주 반복으로 생성되고, 아래 캘린더에서 날짜별 수업을 눌러 개별 수정할 수 있습니다.'}
                     </p>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1931,17 +1961,44 @@ function StaffHome({
                   <input type="text" placeholder="과목명" value={staffOfflineClassForm.courseName} readOnly style={{ ...staffInputStyle, background: '#f8fafc', color: '#64748b' }} />
                   <input type="text" placeholder="오프라인 강의 제목" value={staffOfflineClassForm.title} onChange={(event) => setStaffOfflineClassForm((prev) => ({ ...prev, title: event.target.value }))} style={staffInputStyle} />
                   <textarea placeholder="강의 설명" value={staffOfflineClassForm.description} onChange={(event) => setStaffOfflineClassForm((prev) => ({ ...prev, description: event.target.value }))} rows={4} style={{ ...staffInputStyle, resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.6 }} />
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px' }}>
-                    <select value={staffOfflineClassForm.dayOfWeek} onChange={(event) => setStaffOfflineClassForm((prev) => ({ ...prev, dayOfWeek: event.target.value }))} style={staffInputStyle}>
-                      <option value="MON">월요일</option>
-                      <option value="TUE">화요일</option>
-                      <option value="WED">수요일</option>
-                      <option value="THU">목요일</option>
-                      <option value="FRI">금요일</option>
-                      <option value="SAT">토요일</option>
-                      <option value="SUN">일요일</option>
-                    </select>
-                    <input type="date" value={staffOfflineClassForm.startDate} onChange={(event) => setStaffOfflineClassForm((prev) => ({ ...prev, startDate: event.target.value }))} style={staffInputStyle} />
+                  {!staffOfflineClassForm.id && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                      <span style={{ fontSize: '14px', color: useSpecificDate ? '#94a3b8' : '#1e293b', fontWeight: useSpecificDate ? 400 : 600 }}>매주 반복</span>
+                      <button
+                        type="button"
+                        onClick={() => setUseSpecificDate((prev) => !prev)}
+                        style={{
+                          width: '44px', height: '24px', borderRadius: '12px', flexShrink: 0,
+                          background: useSpecificDate ? '#6c63ff' : '#cbd5e1',
+                          border: 'none', cursor: 'pointer', position: 'relative', transition: 'background 0.2s',
+                        }}
+                        aria-label="날짜 입력 방식 전환"
+                      >
+                        <span style={{
+                          position: 'absolute', top: '2px',
+                          left: useSpecificDate ? '22px' : '2px',
+                          width: '20px', height: '20px', borderRadius: '50%',
+                          background: 'white', transition: 'left 0.2s',
+                          boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                        }} />
+                      </button>
+                      <span style={{ fontSize: '14px', color: useSpecificDate ? '#1e293b' : '#94a3b8', fontWeight: useSpecificDate ? 600 : 400 }}>특정 날짜</span>
+                    </div>
+                  )}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    {useSpecificDate ? (
+                      <input type="date" value={staffOfflineClassForm.startDate} onChange={(event) => setStaffOfflineClassForm((prev) => ({ ...prev, startDate: event.target.value }))} style={staffInputStyle} />
+                    ) : (
+                      <select value={staffOfflineClassForm.dayOfWeek} onChange={(event) => setStaffOfflineClassForm((prev) => ({ ...prev, dayOfWeek: event.target.value }))} style={staffInputStyle}>
+                        <option value="MON">월요일</option>
+                        <option value="TUE">화요일</option>
+                        <option value="WED">수요일</option>
+                        <option value="THU">목요일</option>
+                        <option value="FRI">금요일</option>
+                        <option value="SAT">토요일</option>
+                        <option value="SUN">일요일</option>
+                      </select>
+                    )}
                     <input type="time" value={staffOfflineClassForm.startTime} onChange={(event) => setStaffOfflineClassForm((prev) => ({ ...prev, startTime: event.target.value }))} style={staffInputStyle} />
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
@@ -1951,12 +2008,14 @@ function StaffHome({
                   <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: '12px' }}>
                     <input type="number" placeholder="정원" value={staffOfflineClassForm.capacity} onChange={(event) => setStaffOfflineClassForm((prev) => ({ ...prev, capacity: Number(event.target.value) }))} style={staffInputStyle} />
                     <div className="info-card" style={{ fontSize: '14px', lineHeight: 1.6 }}>
-                      매주 {translateDayOfWeek(staffOfflineClassForm.dayOfWeek)} · {staffOfflineClassForm.startTime} - {staffOfflineClassForm.endTime}
+                      {useSpecificDate
+                        ? `${staffOfflineClassForm.startDate} · ${staffOfflineClassForm.startTime} - ${staffOfflineClassForm.endTime}`
+                        : `매주 ${translateDayOfWeek(staffOfflineClassForm.dayOfWeek)} · ${staffOfflineClassForm.startTime} - ${staffOfflineClassForm.endTime}`}
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                     <button type="button" className="legacy-login-button" onClick={onCreateOfflineClass} disabled={actionLoading}>
-                      {actionLoading ? '저장 중...' : staffOfflineClassForm.id ? '해당 날짜 수정 저장' : '반복 시간 등록'}
+                      {actionLoading ? '저장 중...' : staffOfflineClassForm.id ? '해당 날짜 수정 저장' : useSpecificDate ? '특정 날짜 등록' : '반복 시간 등록'}
                     </button>
                     {staffOfflineClassForm.id ? (
                       <button type="button" className="ghost-button" onClick={onResetOfflineClassForm}>
@@ -2499,6 +2558,7 @@ function StudentHome({
   setConfirmPassword,
   deviceRequestCompleted,
   deviceInfo,
+  attendanceSession,
   onSaveProfile,
   onChangePassword,
   onRequestDeviceChange,
@@ -2585,6 +2645,7 @@ function StudentHome({
               attendanceMonth={attendanceMonth}
               onAttendanceMonthChange={onAttendanceMonthChange}
               records={records}
+              attendanceSession={attendanceSession}
               AttendanceCalendar={AttendanceCalendar}
               LegendItem={LegendItem}
               translateAttendanceStatus={translateAttendanceStatus}

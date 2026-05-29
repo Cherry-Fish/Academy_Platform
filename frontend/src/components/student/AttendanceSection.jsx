@@ -7,12 +7,31 @@ function AttendanceSection({
   attendanceMonth,
   onAttendanceMonthChange,
   records,
+  attendanceSession,
   AttendanceCalendar,
   LegendItem,
   translateAttendanceStatus,
   filteredSchedules,
   translateDayOfWeek,
 }) {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const sessionOpen = attendanceSession?.session?.isOpen ?? true;
+  const alreadyToday = records.some((r) => r.attendanceDate === todayStr);
+  const canAttend = sessionOpen && !alreadyToday;
+
+  const sessionBanner = () => {
+    if (attendanceSession == null) return null;
+    if (alreadyToday) {
+      return { text: '오늘 출석이 완료되었습니다.', bg: '#dcfce7', border: '#86efac', color: '#166534' };
+    }
+    if (sessionOpen) {
+      return { text: '지금 출석 가능합니다.', bg: '#dbeafe', border: '#93c5fd', color: '#1d4ed8' };
+    }
+    return { text: '현재 출석 가능 시간이 아닙니다. 강사가 출석을 열면 체크할 수 있습니다.', bg: '#fef3c7', border: '#fbbf24', color: '#92400e' };
+  };
+
+  const banner = sessionBanner();
+
   return (
     <>
       <div className="dashboard-card">
@@ -20,14 +39,28 @@ function AttendanceSection({
         <p className="muted-text" style={{ marginBottom: '20px' }}>
           버튼을 누르면 오늘 출석 기록이 바로 저장됩니다.
         </p>
+        {banner && (
+          <div style={{
+            padding: '10px 14px',
+            marginBottom: '16px',
+            borderRadius: '10px',
+            background: banner.bg,
+            border: `1px solid ${banner.border}`,
+            color: banner.color,
+            fontSize: '14px',
+            fontWeight: 600,
+          }}>
+            {banner.text}
+          </div>
+        )}
         <button
           type="button"
           className="legacy-login-button"
           onClick={onAttendance}
-          disabled={actionLoading}
+          disabled={actionLoading || !canAttend}
           style={{ minWidth: '120px' }}
         >
-          {actionLoading ? '처리 중...' : '✓ 출석 체크'}
+          {actionLoading ? '처리 중...' : alreadyToday ? '✓ 출석 완료' : '✓ 출석 체크'}
         </button>
       </div>
 

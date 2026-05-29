@@ -1,3 +1,5 @@
+//http://hyunssoo.asuscomm.com:8082/academy/
+
 // ── 버전 관리 ──────────────────────────────────────────
 const STORAGE_KEY = 'mock_attendance_data';
 const MOCK_VERSION = 3;
