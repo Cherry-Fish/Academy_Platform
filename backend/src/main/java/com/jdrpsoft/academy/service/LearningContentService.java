@@ -9,7 +9,9 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -388,19 +390,57 @@ public class LearningContentService {
     }
 
     public Map<String, Object> createOfflineClass(Map<String, Object> payload) {
+        String dayOfWeek = str(payload, "dayOfWeek", "");
+        String startDate = str(payload, "classDate", str(payload, "startDate", ""));
+
+        if (!dayOfWeek.isBlank() && startDate.isBlank()) {
+            int year = intVal(payload, "year", LocalDate.now().getYear());
+            int month = intVal(payload, "month", LocalDate.now().getMonthValue());
+            return createRecurringOfflineClasses(payload, dayOfWeek, year, month);
+        }
+
         CourseEntity course = findOrCreateCourse(str(payload, "courseId"), str(payload, "courseName"));
+        OfflineClassEntity oc = buildOfflineClassEntity(payload, course, LocalDate.parse(startDate));
+        offlineClassRepository.save(oc);
+        return toOfflineClassMap(oc);
+    }
+
+    private Map<String, Object> createRecurringOfflineClasses(Map<String, Object> payload, String dayOfWeek, int year, int month) {
+        DayOfWeek target = parseDayOfWeek(dayOfWeek);
+        YearMonth ym = YearMonth.of(year, month);
+        CourseEntity course = findOrCreateCourse(str(payload, "courseId"), str(payload, "courseName"));
+
+        List<Map<String, Object>> created = new ArrayList<>();
+        LocalDate date = ym.atDay(1);
+        LocalDate end = ym.atEndOfMonth();
+        while (!date.isAfter(end)) {
+            if (date.getDayOfWeek() == target) {
+                OfflineClassEntity oc = buildOfflineClassEntity(payload, course, date);
+                offlineClassRepository.save(oc);
+                created.add(toOfflineClassMap(oc));
+            }
+            date = date.plusDays(1);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("count", created.size());
+        result.put("title", str(payload, "title", "오프라인 특강"));
+        result.put("message", created.size() + "개의 오프라인 강의 일정이 등록되었습니다.");
+        result.put("classes", created);
+        return result;
+    }
+
+    private OfflineClassEntity buildOfflineClassEntity(Map<String, Object> payload, CourseEntity course, LocalDate date) {
         OfflineClassEntity oc = new OfflineClassEntity();
         oc.setCourse(course);
         oc.setTitle(str(payload, "title", "오프라인 특강"));
         oc.setDescription(str(payload, "description", ""));
-        String classDate = str(payload, "classDate", str(payload, "startDate", ""));
-        oc.setClassDate(resolveClassDate(classDate, str(payload, "dayOfWeek", "")));
+        oc.setClassDate(date);
         oc.setStartTime(LocalTime.parse(str(payload, "startTime", "18:00")));
         oc.setEndTime(LocalTime.parse(str(payload, "endTime", "20:00")));
         oc.setLocation(str(payload, "location", "강의실"));
         oc.setCapacity(intVal(payload, "capacity", 20));
-        offlineClassRepository.save(oc);
-        return toOfflineClassMap(oc);
+        return oc;
     }
 
     public Map<String, Object> updateOfflineClass(String offlineClassId, Map<String, Object> payload) {

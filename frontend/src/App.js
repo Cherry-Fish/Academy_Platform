@@ -1054,8 +1054,9 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
         courseName: staffOfflineClassForm.courseName,
         title: staffOfflineClassForm.title,
         description: staffOfflineClassForm.description,
-        dayOfWeek: staffOfflineClassForm.dayOfWeek,
-        startDate: staffOfflineClassForm.startDate,
+        ...(useSpecificDate
+          ? { startDate: staffOfflineClassForm.startDate }
+          : { dayOfWeek: staffOfflineClassForm.dayOfWeek, year: offlineMonth.year, month: offlineMonth.month }),
         startTime: staffOfflineClassForm.startTime,
         endTime: staffOfflineClassForm.endTime,
         location: staffOfflineClassForm.location,
@@ -1066,7 +1067,7 @@ function BasicHome({ username, displayName, setDisplayName, email, setEmail, use
         : await api.createOfflineClass(payload);
       setInfoMessage(staffOfflineClassForm.id
         ? `${response.data?.title || '오프라인 강의'} 일정이 수정되었습니다.`
-        : `${response.data?.title || '오프라인 강의'} 일정이 등록되었습니다.`);
+        : response.data?.message || `${response.data?.title || '오프라인 강의'} 일정이 등록되었습니다.`);
       resetStaffOfflineClassForm();
       await loadOfflineClasses(offlineMonth.year, offlineMonth.month);
     } catch (error) {
