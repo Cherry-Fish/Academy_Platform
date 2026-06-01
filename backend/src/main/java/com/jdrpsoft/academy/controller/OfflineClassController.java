@@ -45,8 +45,11 @@ public class OfflineClassController {
     }
 
     @PostMapping
-    public ResponseEntity<Map<String, Object>> createOfflineClass(@RequestBody Map<String, Object> payload) {
-        return ResponseEntity.ok(learningContentService.createOfflineClass(payload));
+    public ResponseEntity<Map<String, Object>> createOfflineClass(
+            @RequestBody Map<String, Object> payload,
+            Principal principal
+    ) {
+        return ResponseEntity.ok(learningContentService.createOfflineClass(payload, principal.getName()));
     }
 
     @PutMapping("/{offlineClassId}")

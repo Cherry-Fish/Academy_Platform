@@ -26,4 +26,6 @@ public interface OfflineClassApplicationRepository extends JpaRepository<Offline
     List<OfflineClassApplicationEntity> findAllWithDetails();
 
     void deleteByStudent(UserEntity student);
+
+    void deleteByOfflineClass(OfflineClassEntity offlineClass);
 }

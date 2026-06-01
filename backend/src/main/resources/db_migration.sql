@@ -133,22 +133,24 @@ CREATE TABLE IF NOT EXISTS offline_classes (
     title VARCHAR(255) NOT NULL,
     description TEXT,
     class_date DATE NOT NULL,
-    start_time TIME,
-    end_time TIME,
-    location VARCHAR(255),
-    capacity INT DEFAULT 20,
+    start_time TIME NOT NULL,
+    end_time TIME NOT NULL,
+    location VARCHAR(255) NOT NULL,
+    capacity INT NOT NULL DEFAULT 20,
     created_at TIMESTAMP,
     updated_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS offline_class_applications (
     id BIGSERIAL PRIMARY KEY,
-    offline_class_id BIGINT NOT NULL REFERENCES offline_classes(id),
+    offline_class_id BIGINT NOT NULL REFERENCES offline_classes(id) ON DELETE CASCADE,
     student_user_id BIGINT NOT NULL REFERENCES users(id),
-    status VARCHAR(50) NOT NULL DEFAULT 'applied',
+    status VARCHAR(50) NOT NULL DEFAULT 'applied'
+        CHECK (status IN ('applied', 'approved', 'cancelled')),
     applied_at TIMESTAMP,
     created_at TIMESTAMP,
-    updated_at TIMESTAMP
+    updated_at TIMESTAMP,
+    UNIQUE (offline_class_id, student_user_id)
 );
 
 CREATE TABLE IF NOT EXISTS device_change_requests (
@@ -159,3 +161,25 @@ CREATE TABLE IF NOT EXISTS device_change_requests (
     requested_at TIMESTAMP NOT NULL,
     processed_at TIMESTAMP
 );
+
+-- ============================================================
+-- 기존 DB에 위 테이블이 이미 생성된 경우 아래 ALTER 구문을 실행하세요.
+-- (새 DB 초기화 시에는 불필요합니다.)
+-- ============================================================
+
+-- offline_classes: NOT NULL 제약 추가
+-- ALTER TABLE offline_classes
+--     ALTER COLUMN start_time SET NOT NULL,
+--     ALTER COLUMN end_time   SET NOT NULL,
+--     ALTER COLUMN location   SET NOT NULL,
+--     ALTER COLUMN capacity   SET NOT NULL;
+
+-- offline_class_applications: 삭제 연쇄(CASCADE), 중복 방지, 상태 값 검증
+-- ALTER TABLE offline_class_applications
+--     DROP CONSTRAINT IF EXISTS offline_class_applications_offline_class_id_fkey,
+--     ADD  CONSTRAINT offline_class_applications_offline_class_id_fkey
+--          FOREIGN KEY (offline_class_id) REFERENCES offline_classes(id) ON DELETE CASCADE,
+--     ADD  CONSTRAINT uq_offline_class_applications
+--          UNIQUE (offline_class_id, student_user_id),
+--     ADD  CONSTRAINT chk_offline_class_application_status
+--          CHECK (status IN ('applied', 'approved', 'cancelled'));

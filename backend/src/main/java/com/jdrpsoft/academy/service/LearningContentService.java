@@ -389,33 +389,44 @@ public class LearningContentService {
                 .toList();
     }
 
-    public Map<String, Object> createOfflineClass(Map<String, Object> payload) {
+    public Map<String, Object> createOfflineClass(Map<String, Object> payload, String creatorUsername) {
         String dayOfWeek = str(payload, "dayOfWeek", "");
         String startDate = str(payload, "classDate", str(payload, "startDate", ""));
+
+        CourseEntity course = findCourse(str(payload, "courseId"));
+        if (course == null) {
+            return Map.of("message", "과목을 찾을 수 없습니다: " + str(payload, "courseId"));
+        }
+
+        UserEntity creator = userRepository.findByUsername(creatorUsername).orElse(null);
 
         if (!dayOfWeek.isBlank() && startDate.isBlank()) {
             int year = intVal(payload, "year", LocalDate.now().getYear());
             int month = intVal(payload, "month", LocalDate.now().getMonthValue());
-            return createRecurringOfflineClasses(payload, dayOfWeek, year, month);
+            return createRecurringOfflineClasses(payload, course, creator, dayOfWeek, year, month);
         }
 
-        CourseEntity course = findOrCreateCourse(str(payload, "courseId"), str(payload, "courseName"));
-        OfflineClassEntity oc = buildOfflineClassEntity(payload, course, LocalDate.parse(startDate));
+        if (startDate.isBlank()) {
+            return Map.of("message", "날짜(startDate) 또는 반복 요일(dayOfWeek)을 입력해주세요.");
+        }
+
+        OfflineClassEntity oc = buildOfflineClassEntity(payload, course, creator, LocalDate.parse(startDate));
         offlineClassRepository.save(oc);
         return toOfflineClassMap(oc);
     }
 
-    private Map<String, Object> createRecurringOfflineClasses(Map<String, Object> payload, String dayOfWeek, int year, int month) {
+    private Map<String, Object> createRecurringOfflineClasses(
+            Map<String, Object> payload, CourseEntity course, UserEntity creator,
+            String dayOfWeek, int year, int month) {
         DayOfWeek target = parseDayOfWeek(dayOfWeek);
         YearMonth ym = YearMonth.of(year, month);
-        CourseEntity course = findOrCreateCourse(str(payload, "courseId"), str(payload, "courseName"));
 
         List<Map<String, Object>> created = new ArrayList<>();
         LocalDate date = ym.atDay(1);
         LocalDate end = ym.atEndOfMonth();
         while (!date.isAfter(end)) {
             if (date.getDayOfWeek() == target) {
-                OfflineClassEntity oc = buildOfflineClassEntity(payload, course, date);
+                OfflineClassEntity oc = buildOfflineClassEntity(payload, course, creator, date);
                 offlineClassRepository.save(oc);
                 created.add(toOfflineClassMap(oc));
             }
@@ -430,9 +441,11 @@ public class LearningContentService {
         return result;
     }
 
-    private OfflineClassEntity buildOfflineClassEntity(Map<String, Object> payload, CourseEntity course, LocalDate date) {
+    private OfflineClassEntity buildOfflineClassEntity(
+            Map<String, Object> payload, CourseEntity course, UserEntity creator, LocalDate date) {
         OfflineClassEntity oc = new OfflineClassEntity();
         oc.setCourse(course);
+        oc.setCreatedBy(creator);
         oc.setTitle(str(payload, "title", "오프라인 특강"));
         oc.setDescription(str(payload, "description", ""));
         oc.setClassDate(date);
@@ -445,9 +458,9 @@ public class LearningContentService {
 
     public Map<String, Object> updateOfflineClass(String offlineClassId, Map<String, Object> payload) {
         Long id = parseId(offlineClassId);
-        if (id == null) return Map.of("message", "offline.class.not.found");
+        if (id == null) return Map.of("message", "오프라인 강의를 찾을 수 없습니다.");
         OfflineClassEntity oc = offlineClassRepository.findById(id).orElse(null);
-        if (oc == null) return Map.of("message", "offline.class.not.found");
+        if (oc == null) return Map.of("message", "오프라인 강의를 찾을 수 없습니다.");
 
         if (payload.containsKey("title")) oc.setTitle(str(payload, "title", oc.getTitle()));
         if (payload.containsKey("description")) oc.setDescription(str(payload, "description", ""));
@@ -465,11 +478,11 @@ public class LearningContentService {
 
     public Map<String, Object> applyOfflineClass(String username, String offlineClassId) {
         Long id = parseId(offlineClassId);
-        if (id == null) return Map.of("message", "offline.class.not.found");
+        if (id == null) return Map.of("message", "오프라인 강의를 찾을 수 없습니다.");
         OfflineClassEntity oc = offlineClassRepository.findById(id).orElse(null);
-        if (oc == null) return Map.of("message", "offline.class.not.found");
+        if (oc == null) return Map.of("message", "오프라인 강의를 찾을 수 없습니다.");
         UserEntity user = userRepository.findByUsername(username).orElse(null);
-        if (user == null) return Map.of("message", "user.not.found");
+        if (user == null) return Map.of("message", "사용자를 찾을 수 없습니다.");
 
         return applicationRepository.findByStudentAndOfflineClass(user, oc)
                 .map(existing -> Map.of(
@@ -490,7 +503,13 @@ public class LearningContentService {
 
     public void deleteOfflineClass(String offlineClassId) {
         Long id = parseId(offlineClassId);
-        if (id != null) offlineClassRepository.deleteById(id);
+        if (id == null) return;
+        // DB에 ON DELETE CASCADE가 설정되어 있으므로 강의 삭제 시 신청 내역도 함께 삭제됩니다.
+        // 혹시 CASCADE가 설정되지 않은 기존 DB를 위해 서비스 레이어에서도 명시적으로 삭제합니다.
+        offlineClassRepository.findById(id).ifPresent(oc -> {
+            applicationRepository.deleteByOfflineClass(oc);
+            offlineClassRepository.delete(oc);
+        });
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -545,7 +564,6 @@ public class LearningContentService {
         String teacherName = oc.getCourse().getTeacher() != null ? oc.getCourse().getTeacher().getName() : "";
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", String.valueOf(oc.getId()));
-        map.put("templateId", String.valueOf(oc.getId()));
         map.put("courseId", oc.getCourse().getCode() != null ? oc.getCourse().getCode() : "");
         map.put("courseName", oc.getCourse().getName());
         map.put("title", oc.getTitle());
@@ -558,8 +576,8 @@ public class LearningContentService {
         map.put("location", oc.getLocation());
         map.put("capacity", oc.getCapacity());
         map.put("enrolledCount", enrolledCount);
-        map.put("isOverride", false);
         map.put("createdAt", oc.getCreatedAt() != null ? oc.getCreatedAt().format(DT) : "");
+        map.put("updatedAt", oc.getUpdatedAt() != null ? oc.getUpdatedAt().format(DT) : "");
         return map;
     }
 
@@ -581,6 +599,11 @@ public class LearningContentService {
         return map;
     }
 
+    private CourseEntity findCourse(String code) {
+        if (code == null || code.isBlank()) return null;
+        return courseRepository.findByCode(code).orElse(null);
+    }
+
     private CourseEntity findOrCreateCourse(String code, String name) {
         if (code != null && !code.isBlank()) {
             return courseRepository.findByCode(code).orElseGet(() -> {
@@ -597,19 +620,6 @@ public class LearningContentService {
         c.setCourseType("regular");
         c.setStatus("active");
         return courseRepository.save(c);
-    }
-
-    private LocalDate resolveClassDate(String classDate, String dayOfWeek) {
-        if (!classDate.isBlank()) {
-            try { return LocalDate.parse(classDate); } catch (Exception ignored) {}
-        }
-        if (!dayOfWeek.isBlank()) {
-            DayOfWeek target = parseDayOfWeek(dayOfWeek);
-            LocalDate today = LocalDate.now();
-            LocalDate next = today.getDayOfWeek() == target ? today : today.with(java.time.temporal.TemporalAdjusters.next(target));
-            return next;
-        }
-        return LocalDate.now().plusDays(3);
     }
 
     private Long parseId(String id) {
