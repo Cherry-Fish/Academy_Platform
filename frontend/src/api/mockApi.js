@@ -13,6 +13,8 @@ const getDefaultUsers = () => [
     courses: [{ courseId: 'course-web', courseName: '웹프로그래밍' }],
     schedules: [
       { courseId: 'course-web', courseName: '웹프로그래밍', dayOfWeek: 'MON', classType: 'offline', startTime: '19:00', endTime: '21:00' },
+      { courseId: 'course-web', courseName: '웹프로그래밍', dayOfWeek: 'MON', classType: 'online', startTime: '19:00', endTime: '21:00' },
+      { courseId: 'course-web', courseName: '웹프로그래밍', dayOfWeek: 'THU', classType: 'online', startTime: '19:00', endTime: '21:00' },
     ],
   },
   {
@@ -25,7 +27,9 @@ const getDefaultUsers = () => [
     ],
     schedules: [
       { courseId: 'course-web', courseName: '웹프로그래밍', dayOfWeek: 'MON', classType: 'offline', startTime: '19:00', endTime: '21:00' },
+      { courseId: 'course-web', courseName: '웹프로그래밍', dayOfWeek: 'MON', classType: 'online', startTime: '19:00', endTime: '21:00' },
       { courseId: 'course-java', courseName: 'Java 기초반', dayOfWeek: 'WED', classType: 'offline', startTime: '14:00', endTime: '17:00' },
+      { courseId: 'course-java', courseName: 'Java 기초반', dayOfWeek: 'WED', classType: 'online', startTime: '14:00', endTime: '17:00' },
     ],
   },
   {
@@ -35,6 +39,7 @@ const getDefaultUsers = () => [
     courses: [{ courseId: 'course-java', courseName: 'Java 기초반' }],
     schedules: [
       { courseId: 'course-java', courseName: 'Java 기초반', dayOfWeek: 'WED', classType: 'offline', startTime: '14:00', endTime: '17:00' },
+      { courseId: 'course-java', courseName: 'Java 기초반', dayOfWeek: 'WED', classType: 'online', startTime: '14:00', endTime: '17:00' },
     ],
   },
   {
@@ -262,8 +267,17 @@ export const mockApi = {
     const currentUser = getCurrentUser();
     applySchedule(mockData);
 
-    if (!mockData.attendanceSession.isOpen) {
-      throw { response: { data: { success: false, message: '출석 가능 시간이 아닙니다. 강사가 설정한 출석 시간을 확인해주세요.' } } };
+    const now = new Date();
+    const todayDow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][now.getDay()];
+    const currentMins = now.getHours() * 60 + now.getMinutes();
+    const toMins = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+    const inScheduleWindow = (currentUser.schedules || []).some(
+      (s) => s.classType === 'online' && s.dayOfWeek === todayDow &&
+        currentMins >= toMins(s.startTime) && currentMins <= toMins(s.endTime)
+    );
+
+    if (!inScheduleWindow && !mockData.attendanceSession.isOpen) {
+      throw { response: { data: { success: false, message: '출석 가능 시간이 아닙니다.' } } };
     }
 
     const now = new Date();

@@ -2646,7 +2646,7 @@ function StudentHome({
               attendanceMonth={attendanceMonth}
               onAttendanceMonthChange={onAttendanceMonthChange}
               records={records}
-              attendanceSession={attendanceSession}
+              schedules={schedules}
               AttendanceCalendar={AttendanceCalendar}
               LegendItem={LegendItem}
               translateAttendanceStatus={translateAttendanceStatus}

@@ -1,5 +1,13 @@
 import React from 'react';
 
+const DOW_ORDER = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+const JS_TO_DOW = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+
+function timeToMins(t) {
+  const [h, m] = t.split(':').map(Number);
+  return h * 60 + m;
+}
+
 function AttendanceSection({
   actionLoading,
   onAttendance,
@@ -7,37 +15,91 @@ function AttendanceSection({
   attendanceMonth,
   onAttendanceMonthChange,
   records,
-  attendanceSession,
+  schedules,
   AttendanceCalendar,
   LegendItem,
   translateAttendanceStatus,
   filteredSchedules,
   translateDayOfWeek,
 }) {
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const sessionOpen = attendanceSession?.session?.isOpen ?? true;
-  const alreadyToday = records.some((r) => r.attendanceDate === todayStr);
-  const canAttend = sessionOpen && !alreadyToday;
+  const now = new Date();
+  const todayStr = now.toISOString().slice(0, 10);
+  const todayDow = JS_TO_DOW[now.getDay()];
+  const currentMins = now.getHours() * 60 + now.getMinutes();
 
-  const sessionBanner = () => {
-    if (attendanceSession == null) return null;
+  const alreadyToday = records.some((r) => r.attendanceDate === todayStr);
+
+  const onlineSchedules = (schedules || []).filter((s) => s.classType === 'online');
+  const todayOnline = onlineSchedules.filter((s) => s.dayOfWeek === todayDow);
+
+  const activeSchedule = todayOnline.find(
+    (s) => currentMins >= timeToMins(s.startTime) && currentMins <= timeToMins(s.endTime)
+  );
+
+  const nextToday = todayOnline
+    .filter((s) => timeToMins(s.startTime) > currentMins)
+    .sort((a, b) => timeToMins(a.startTime) - timeToMins(b.startTime))[0];
+
+  const nextWeekSchedule = (() => {
+    const todayIdx = DOW_ORDER.indexOf(todayDow);
+    for (let offset = 1; offset <= 7; offset++) {
+      const dow = DOW_ORDER[(todayIdx + offset) % 7];
+      const match = onlineSchedules
+        .filter((s) => s.dayOfWeek === dow)
+        .sort((a, b) => timeToMins(a.startTime) - timeToMins(b.startTime))[0];
+      if (match) return match;
+    }
+    return null;
+  })();
+
+  const canAttend = !!activeSchedule && !alreadyToday;
+
+  const getBanner = () => {
     if (alreadyToday) {
       return { text: '오늘 출석이 완료되었습니다.', bg: '#dcfce7', border: '#86efac', color: '#166534' };
     }
-    if (sessionOpen) {
-      return { text: '지금 출석 가능합니다.', bg: '#dbeafe', border: '#93c5fd', color: '#1d4ed8' };
+    if (activeSchedule) {
+      return {
+        text: `지금 출석 가능합니다. (${activeSchedule.courseName} · ${activeSchedule.startTime} ~ ${activeSchedule.endTime})`,
+        bg: '#dbeafe', border: '#93c5fd', color: '#1d4ed8',
+      };
     }
-    return { text: '현재 출석 가능 시간이 아닙니다. 강사가 출석을 열면 체크할 수 있습니다.', bg: '#fef3c7', border: '#fbbf24', color: '#92400e' };
+    if (nextToday) {
+      const minsUntil = timeToMins(nextToday.startTime) - currentMins;
+      const h = Math.floor(minsUntil / 60);
+      const m = minsUntil % 60;
+      const timeStr = h > 0 ? `${h}시간 ${m}분 후` : `${m}분 후`;
+      return {
+        text: `오늘 출석 시간: ${nextToday.startTime} ~ ${nextToday.endTime} (${timeStr})`,
+        bg: '#fef3c7', border: '#fbbf24', color: '#92400e',
+      };
+    }
+    if (nextWeekSchedule) {
+      return {
+        text: `오늘 출석 수업이 없습니다. 다음 출석: ${translateDayOfWeek(nextWeekSchedule.dayOfWeek)} ${nextWeekSchedule.startTime}`,
+        bg: '#fef3c7', border: '#fbbf24', color: '#92400e',
+      };
+    }
+    if (onlineSchedules.length === 0) {
+      return { text: '등록된 온라인 수업이 없습니다.', bg: '#f1f5f9', border: '#cbd5e1', color: '#64748b' };
+    }
+    return null;
   };
 
-  const banner = sessionBanner();
+  const banner = getBanner();
+
+  const scheduleByDay = DOW_ORDER.reduce((acc, dow) => {
+    const daySchedules = onlineSchedules.filter((s) => s.dayOfWeek === dow);
+    if (daySchedules.length > 0) acc[dow] = daySchedules;
+    return acc;
+  }, {});
 
   return (
     <>
       <div className="dashboard-card">
         <h3 className="section-heading">출석 체크</h3>
         <p className="muted-text" style={{ marginBottom: '20px' }}>
-          버튼을 누르면 오늘 출석 기록이 바로 저장됩니다.
+          수업 시간 중에만 출석 체크가 가능합니다.
         </p>
         {banner && (
           <div style={{
@@ -62,6 +124,64 @@ function AttendanceSection({
         >
           {actionLoading ? '처리 중...' : alreadyToday ? '✓ 출석 완료' : '✓ 출석 체크'}
         </button>
+
+        {Object.keys(scheduleByDay).length > 0 && (
+          <div style={{ marginTop: '24px' }}>
+            <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#94a3b8', marginBottom: '10px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              주간 출석 가능 시간
+            </h4>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {DOW_ORDER.filter((dow) => scheduleByDay[dow]).map((dow) => {
+                const isToday = dow === todayDow;
+                const hasActive = isToday && !!activeSchedule;
+                return (
+                  <div
+                    key={dow}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '12px',
+                      padding: '9px 14px',
+                      borderRadius: '10px',
+                      background: isToday ? 'rgba(108,99,255,0.07)' : 'rgba(0,0,0,0.02)',
+                      border: `1px solid ${isToday ? 'rgba(108,99,255,0.2)' : 'rgba(0,0,0,0.06)'}`,
+                    }}
+                  >
+                    <span style={{
+                      fontSize: '13px', fontWeight: 700, minWidth: '28px',
+                      color: isToday ? '#6c63ff' : '#94a3b8',
+                    }}>
+                      {translateDayOfWeek(dow)}
+                    </span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', flex: 1 }}>
+                      {scheduleByDay[dow].map((s, i) => (
+                        <span key={i} style={{ fontSize: '13px', color: '#1a1740', fontWeight: isToday ? 600 : 400 }}>
+                          {s.courseName} · {s.startTime} ~ {s.endTime}
+                        </span>
+                      ))}
+                    </div>
+                    {hasActive && (
+                      <span style={{
+                        fontSize: '11px', fontWeight: 700, color: '#1d4ed8',
+                        background: '#dbeafe', padding: '2px 8px', borderRadius: '6px', whiteSpace: 'nowrap',
+                      }}>
+                        진행 중
+                      </span>
+                    )}
+                    {isToday && !hasActive && nextToday && nextToday.dayOfWeek === dow && (
+                      <span style={{
+                        fontSize: '11px', fontWeight: 600, color: '#92400e',
+                        background: '#fef3c7', padding: '2px 8px', borderRadius: '6px', whiteSpace: 'nowrap',
+                      }}>
+                        대기 중
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="dashboard-card">
