@@ -117,10 +117,11 @@ public class DataSeeder implements ApplicationRunner {
                 if (config.schedules() != null) {
                     for (AuthRoleProperties.BootstrapSchedule s : config.schedules()) {
                         if (!courseConfig.courseId().equals(s.courseId())) continue;
-                        if (scheduleRepository.existsByCourseAndDayOfWeek(course, s.dayOfWeek())) continue;
+                        String classType = s.classType() != null ? s.classType() : "online";
+                        if (scheduleRepository.existsByCourseAndDayOfWeekAndClassType(course, s.dayOfWeek(), classType)) continue;
                         ScheduleEntity schedule = new ScheduleEntity();
                         schedule.setCourse(course);
-                        schedule.setClassType(s.classType() != null ? s.classType() : "online");
+                        schedule.setClassType(classType);
                         schedule.setDayOfWeek(s.dayOfWeek());
                         schedule.setStartTime(LocalTime.parse(s.startTime()));
                         schedule.setEndTime(LocalTime.parse(s.endTime()));

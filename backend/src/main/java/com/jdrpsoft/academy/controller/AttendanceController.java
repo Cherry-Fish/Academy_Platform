@@ -40,11 +40,18 @@ public class AttendanceController {
 
     @PostMapping("/check-in")
     public ResponseEntity<?> checkIn(Principal principal) {
-        AttendanceRecordResponse record = attendanceService.checkIn(principal.getName());
-        return ResponseEntity.ok(Map.of(
-                "message", "출석 체크가 완료되었습니다.",
-                "record", record
-        ));
+        try {
+            AttendanceRecordResponse record = attendanceService.checkIn(principal.getName());
+            return ResponseEntity.ok(Map.of(
+                    "message", "출석 체크가 완료되었습니다.",
+                    "record", record
+            ));
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", e.getMessage()
+            ));
+        }
     }
 
     @GetMapping("/today")

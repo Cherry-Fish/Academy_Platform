@@ -2,6 +2,7 @@ package com.jdrpsoft.academy.service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -11,8 +12,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.jdrpsoft.academy.dto.AttendanceRecordResponse;
 import com.jdrpsoft.academy.entity.AttendanceRecordEntity;
+import com.jdrpsoft.academy.entity.CourseEntity;
 import com.jdrpsoft.academy.entity.UserEntity;
 import com.jdrpsoft.academy.repository.AttendanceRecordRepository;
+import com.jdrpsoft.academy.repository.EnrollmentRepository;
+import com.jdrpsoft.academy.repository.ScheduleRepository;
 import com.jdrpsoft.academy.repository.UserRepository;
 
 @Service
@@ -23,18 +27,26 @@ public class AttendanceService {
 
     private final AttendanceRecordRepository attendanceRecordRepository;
     private final UserRepository userRepository;
+    private final EnrollmentRepository enrollmentRepository;
+    private final ScheduleRepository scheduleRepository;
 
     public AttendanceService(
             AttendanceRecordRepository attendanceRecordRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            EnrollmentRepository enrollmentRepository,
+            ScheduleRepository scheduleRepository
     ) {
         this.attendanceRecordRepository = attendanceRecordRepository;
         this.userRepository = userRepository;
+        this.enrollmentRepository = enrollmentRepository;
+        this.scheduleRepository = scheduleRepository;
     }
 
     public AttendanceRecordResponse checkIn(String username) {
         UserEntity user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new IllegalArgumentException("등록되지 않은 사용자입니다: " + username));
+
+        validateScheduleWindow(user);
 
         LocalDate today = LocalDate.now();
         return attendanceRecordRepository
@@ -48,6 +60,29 @@ public class AttendanceService {
                     record.setStatus("present");
                     return toResponse(attendanceRecordRepository.save(record));
                 });
+    }
+
+    private void validateScheduleWindow(UserEntity user) {
+        List<CourseEntity> courses = enrollmentRepository
+                .findByStudentAndEnrollmentStatus(user, "active")
+                .stream()
+                .map(e -> e.getCourse())
+                .toList();
+
+        if (courses.isEmpty()) {
+            throw new IllegalStateException("출석 가능 시간이 아닙니다.");
+        }
+
+        String dayOfWeek = LocalDate.now().getDayOfWeek().name().substring(0, 3);
+        LocalTime currentTime = LocalTime.now();
+
+        boolean inWindow = !scheduleRepository
+                .findActiveOnlineSchedules(courses, dayOfWeek, currentTime)
+                .isEmpty();
+
+        if (!inWindow) {
+            throw new IllegalStateException("출석 가능 시간이 아닙니다.");
+        }
     }
 
     @Transactional(readOnly = true)
