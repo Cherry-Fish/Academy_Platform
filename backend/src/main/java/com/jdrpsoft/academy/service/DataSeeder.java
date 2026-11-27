@@ -73,8 +73,8 @@ public class DataSeeder implements ApplicationRunner {
             return;
         }
 
-        AcademyEntity academy = academyRepository.findByName("민트학원")
-                .orElseGet(() -> academyRepository.save(new AcademyEntity("민트학원")));
+        AcademyEntity academy = academyRepository.findByName("스타토치")
+                .orElseGet(() -> academyRepository.save(new AcademyEntity("스타토치")));
 
         // 1단계: 사용자 생성 (email 기준 중복 방지)
         Map<String, UserEntity> userMap = new HashMap<>();

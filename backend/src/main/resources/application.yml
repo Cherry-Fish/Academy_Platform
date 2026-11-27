@@ -35,7 +35,7 @@ logging:
     org.springframework.security: INFO
 
 mattermost:
-  api-url: http://hyunssoo.asuscomm.com:8065/api/v4
+  api-url: ${MATTERMOST_API_URL:http://localhost:8065/api/v4}
   admin-token: ${MATTERMOST_ADMIN_TOKEN:}
 
 security:

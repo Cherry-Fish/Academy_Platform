@@ -51,7 +51,10 @@ apiClient.interceptors.request.use(
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    // /auth/* (로그인·가입·비밀번호 변경)의 401은 세션 만료가 아니라 자격증명 오류이므로
+    // 새로고침하지 않고 호출한 쪽에서 에러 메시지를 표시하게 둔다.
+    const isAuthRequest = error.config?.url?.startsWith('/auth/');
+    if (error.response?.status === 401 && !isAuthRequest) {
       localStorage.removeItem('mattermost_token');
       localStorage.removeItem('userType');
       window.location.href = '/';

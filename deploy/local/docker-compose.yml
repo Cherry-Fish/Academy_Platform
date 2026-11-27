@@ -1,0 +1,62 @@
+# 로컬 개발용: PostgreSQL + Mattermost
+# 사용법: docker compose -f deploy/local/docker-compose.yml up -d
+#
+# - postgres: 앱 DB(academy) + Mattermost 전용 DB(mattermost)를 한 인스턴스에 둔다.
+#   DB명/계정/비밀번호(academy/academy/academy)는 backend application.yml 기본값과 일치.
+#   단, 호스트 포트는 5433 (아래 ports 주석 참고).
+# - mattermost: 공식 이미지가 linux/amd64 전용이라 Apple Silicon에서는 에뮬레이션으로 실행된다.
+
+name: academy-local
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: academy-postgres
+    environment:
+      POSTGRES_DB: academy
+      POSTGRES_USER: academy
+      POSTGRES_PASSWORD: academy
+    ports:
+      # 호스트 5432는 로컬 설치 PostgreSQL 17이 사용 중이라 5433으로 노출.
+      # 백엔드 실행 시 DB_URL=jdbc:postgresql://localhost:5433/academy 지정 필요.
+      - "5433:5432"
+    volumes:
+      - academy-pgdata:/var/lib/postgresql/data
+      - ./init-mattermost-db.sql:/docker-entrypoint-initdb.d/10-init-mattermost-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U academy -d academy"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mattermost:
+    image: mattermost/mattermost-team-edition:12.1.0
+    platform: linux/amd64
+    container_name: academy-mattermost
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Seoul
+      MM_SQLSETTINGS_DRIVERNAME: postgres
+      MM_SQLSETTINGS_DATASOURCE: postgres://mmuser:mmuser@postgres:5432/mattermost?sslmode=disable&connect_timeout=10
+      MM_SERVICESETTINGS_SITEURL: http://localhost:8065
+      MM_SERVICESETTINGS_ENABLELOCALMODE: "true"
+      MM_EMAILSETTINGS_REQUIREEMAILVERIFICATION: "false"
+      MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS: "false"
+    ports:
+      - "8065:8065"
+    volumes:
+      - mattermost-config:/mattermost/config
+      - mattermost-data:/mattermost/data
+      - mattermost-logs:/mattermost/logs
+      - mattermost-plugins:/mattermost/plugins
+      - mattermost-client-plugins:/mattermost/client/plugins
+
+volumes:
+  academy-pgdata:
+  mattermost-config:
+  mattermost-data:
+  mattermost-logs:
+  mattermost-plugins:
+  mattermost-client-plugins:
