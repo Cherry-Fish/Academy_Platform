@@ -209,7 +209,7 @@ CREATE INDEX idx_notifications_user_id ON notifications(user_id);
 CREATE INDEX idx_notifications_course_id ON notifications(course_id);
 
 INSERT INTO academies (name, address, phone)
-VALUES ('민트학원', '서울시 예시구 예시로 101', '02-0000-0000');
+VALUES ('스타토치', '서울시 예시구 예시로 101', '02-0000-0000');
 
 INSERT INTO users (academy_id, email, name, role, status)
 VALUES
