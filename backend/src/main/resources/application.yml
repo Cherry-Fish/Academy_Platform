@@ -75,7 +75,7 @@ academy:
             startTime: "19:00"
             endTime: "21:00"
             classType: online
-      - username: minji
+      - username: test1
         role: student
         name: 김민지
         email: minji@example.com
@@ -90,7 +90,7 @@ academy:
             startTime: "18:00"
             endTime: "20:00"
             classType: offline
-      - username: dohyun
+      - username: test2
         role: student
         name: 박도현
         email: dohyun@example.com
@@ -113,7 +113,7 @@ academy:
             startTime: "18:30"
             endTime: "20:30"
             classType: offline
-      - username: sujin
+      - username: test3
         role: student
         name: 이수진
         email: sujin@example.com

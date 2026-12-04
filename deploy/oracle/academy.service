@@ -1,0 +1,16 @@
+[Unit]
+Description=Academy Platform Backend
+After=network.target postgresql.service
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/academy
+EnvironmentFile=/etc/academy/env
+ExecStart=/usr/bin/java -jar /opt/academy/app.jar --server.port=8081
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
