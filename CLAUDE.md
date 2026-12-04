@@ -111,8 +111,9 @@ application.yml  academy.auth.users
 
 ```bash
 # 로컬
+# compose는 PostgreSQL을 호스트 5433으로 띄운다 (yml 기본값은 5432). DB_URL을 빼면 접속 실패
 docker compose -f deploy/local/docker-compose.yml up -d
-cd backend && ./mvnw spring-boot:run
+cd backend && DB_URL=jdbc:postgresql://localhost:5433/academy ./mvnw spring-boot:run
 cd frontend && npm start
 
 # 배포 (서버에서)
