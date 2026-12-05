@@ -110,7 +110,7 @@ function WorkspaceLayout({
             <p className="content-kicker">{topbarKicker}</p>
             <h1 className="content-title">{topbarTitle}</h1>
           </div>
-          <div className="content-topbar-badge">{topbarBadge}</div>
+          {topbarBadge && <div className="content-topbar-badge">{topbarBadge}</div>}
         </div>
 
         <div className="discord-content-body" style={{ display: 'grid', gap: '20px' }}>

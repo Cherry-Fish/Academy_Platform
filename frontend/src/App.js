@@ -1559,10 +1559,6 @@ function StaffHome({
     }
     return assignments.filter((assignment) => assignment.courseId === selectedCourse.id);
   }, [assignments, selectedCourse]);
-  const staffTopbarBadge = userType === 'admin'
-    ? '관리자는 같은 레이아웃 안에서 등록 사용자, 학원 소속, 강의 배정 흐름을 관리합니다.'
-    : '강사는 학생과 같은 구조 안에서 출석, 학생, 오프라인 수업, 과제와 영상을 관리합니다.';
-
   return (
     <WorkspaceLayout
       railNodes={isAdmin ? adminRailNodes : mappedCourses}
@@ -1583,7 +1579,6 @@ function StaffHome({
       onLogout={onLogout}
       topbarKicker={isAdmin ? (academyName || '관리 공간') : (selectedCourse?.name || '관리 공간')}
       topbarTitle={menuItems.find((item) => item.key === activeSection)?.label}
-      topbarBadge={staffTopbarBadge}
     >
       {infoMessage && <div className="login-alert">{infoMessage}</div>}
 
@@ -2572,7 +2567,6 @@ function StudentHome({
       onLogout={onLogout}
       topbarKicker={activeSection === 'attendance' || activeSection === 'settings' ? '학습 공간' : selectedCourse?.name || '강의방'}
       topbarTitle={pageTitle}
-      topbarBadge="학생이 가장 자주 쓰는 화면만 먼저 정리했습니다. 출석은 전체 기준으로, 영상과 과제는 선택한 강의방 기준으로 보입니다."
     >
 
           {infoMessage && <div className="login-alert">{infoMessage}</div>}
